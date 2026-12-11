@@ -1,81 +1,163 @@
-from sqlalchemy import Column, Integer, String, ForeignKey, JSON, DateTime, Boolean, Date, Numeric, Text
+from sqlalchemy import Column, Integer, String, ForeignKey, Boolean, DateTime, Float, Text, Enum as SQLEnum, UniqueConstraint
+from sqlalchemy.dialects.postgresql import JSONB, ARRAY
 from sqlalchemy.orm import relationship
 from datetime import datetime
+import enum
+
 from app.database import Base
 
+# ==========================================
+# ENUMS (Типы данных для PostgreSQL)
+# ==========================================
+
+class FitnessLevelEnum(str, enum.Enum):
+    beginner = "beginner"
+    intermediate = "intermediate"
+    advanced = "advanced"
+
+class IntensityEnum(str, enum.Enum):
+    low = "low"
+    moderate = "moderate"
+    high = "high"
+
+class PlanStatusEnum(str, enum.Enum):
+    draft_ai = "draft_ai"
+    edited = "edited"
+    approved = "approved"
+
+class MediaTypeEnum(str, enum.Enum):
+    image = "image"
+    video_link = "video_link"
+    gif = "gif"
+
+class AuthorRoleEnum(str, enum.Enum):
+    client = "client"
+    trainer = "trainer"
+
+# ==========================================
+# МОДЕЛИ
+# ==========================================
+
 class User(Base):
+    """Объединяет Auth и профиль клиента из ТЗ (раздел 3.1)"""
     __tablename__ = "users"
-    
+
     id = Column(Integer, primary_key=True, index=True)
     email = Column(String, unique=True, index=True, nullable=False)
     password_hash = Column(String, nullable=False)
-    full_name = Column(String, nullable=False)
-    role = Column(String, nullable=False)  # admin, trainer, client
+    full_name = Column(String, nullable=False) 
+    role = Column(String, nullable=False)     
     trainer_id = Column(Integer, ForeignKey("users.id"), nullable=True)
-    age = Column(Integer, nullable=True)
-    fitness_level = Column(String, nullable=True)
-    additional_sports = Column(JSON, default=[])
-    notes = Column(Text, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
     
+    # Поля профиля клиента (из ТЗ)
+    age = Column(Integer, nullable=True)
+    fitness_level = Column(SQLEnum(FitnessLevelEnum), nullable=True)
+    weekly_sessions = Column(Integer, nullable=True)
+    free_text_notes = Column(Text, nullable=True)
+    extracted_limitations = Column(JSONB, default=[])
+    additional_sport = Column(String, nullable=True)
+    additional_sport_intensity = Column(SQLEnum(IntensityEnum), nullable=True)
+    additional_sport_sessions = Column(Integer, nullable=True)
+    
+    created_at = Column(DateTime, default=datetime.utcnow)
+
     # Отношения
     clients = relationship("User", backref="trainer", remote_side=[id])
-    templates = relationship("WorkoutTemplate", back_populates="trainer")
+    weekly_plans_as_trainer = relationship("WeeklyPlan", foreign_keys="WeeklyPlan.trainer_id", back_populates="trainer")
+    weekly_plans_as_client = relationship("WeeklyPlan", foreign_keys="WeeklyPlan.client_id", back_populates="client")
+
 
 class Exercise(Base):
+    """Каноны и варианты упражнений (раздел 3.6 и 6)"""
     __tablename__ = "exercises"
-    
-    id = Column(Integer, primary_key=True, index=True)
-    name = Column(String, nullable=False, index=True)
-    muscle_group = Column(String, nullable=False)
-    equipment = Column(String, nullable=True)
-    difficulty = Column(String, nullable=True)
-    video_url = Column(String, nullable=True)
-    description = Column(Text, nullable=True)
-    tags = Column(JSON, default=[])
-    created_by = Column(Integer, ForeignKey("users.id"), nullable=True)
 
-class WorkoutTemplate(Base):
-    __tablename__ = "workout_templates"
-    
     id = Column(Integer, primary_key=True, index=True)
-    trainer_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    canonical_exercise_id = Column(Integer, ForeignKey("exercises.id"), nullable=True)
+    
     name = Column(String, nullable=False)
     description = Column(Text, nullable=True)
-    target_intensity = Column(String, nullable=True)
-    exercises = Column(JSON, nullable=False)
-    is_ai_generated = Column(Boolean, default=False)
+    primary_muscles = Column(ARRAY(String), default=[])
+    movement_pattern = Column(String, nullable=True) 
+    equipment = Column(ARRAY(String), default=[])
+    difficulty_level = Column(String, nullable=True)
+    contraindications = Column(ARRAY(String), default=[])
+    
+    variant_context = Column(JSONB, default={})
+    is_canonical = Column(Boolean, default=False)
+    
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
-    
-    trainer = relationship("User", back_populates="templates")
-    assignments = relationship("AssignedWorkout", back_populates="template")
 
-class AssignedWorkout(Base):
-    __tablename__ = "assigned_workouts"
-    
+    # Отношения
+    variants = relationship("Exercise", backref="canonical", remote_side=[id])
+    weights = relationship("ExerciseVariantWeight", back_populates="variant")
+    media = relationship("ExerciseMedia", back_populates="exercise")
+
+
+class ExerciseVariantWeight(Base):
+    """Контекстные веса вариантов («мат. веса»)"""
+    __tablename__ = "exercise_variant_weights"
+    __table_args__ = (UniqueConstraint('variant_id', 'context_key', name='uq_variant_context'),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    variant_id = Column(Integer, ForeignKey("exercises.id"), nullable=False)
+    context_key = Column(String, nullable=False) # "level:beginner", "client:42"
+    weight = Column(Float, default=1.0)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    variant = relationship("Exercise", back_populates="weights")
+
+
+class ExerciseMedia(Base):
+    """Медиа в базе упражнений (без версионирования)"""
+    __tablename__ = "exercise_media"
+
+    id = Column(Integer, primary_key=True, index=True)
+    exercise_id = Column(Integer, ForeignKey("exercises.id"), nullable=False)
+    media_type = Column(SQLEnum(MediaTypeEnum), nullable=False)
+    url = Column(String, nullable=False)
+    poster_url = Column(String, nullable=True)
+    caption = Column(String, nullable=True)
+    is_primary = Column(Boolean, default=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    exercise = relationship("Exercise", back_populates="media")
+
+
+class WeeklyPlan(Base):
+    """Недельные планы (версионирование)"""
+    __tablename__ = "weekly_plans"
+
     id = Column(Integer, primary_key=True, index=True)
     client_id = Column(Integer, ForeignKey("users.id"), nullable=False)
-    template_id = Column(Integer, ForeignKey("workout_templates.id"), nullable=False)
-    scheduled_date = Column(Date, nullable=False)
-    status = Column(String, default="pending")  # pending, completed, skipped
-    assigned_at = Column(DateTime, default=datetime.utcnow)
+    trainer_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    week_start_date = Column(DateTime, nullable=False)
     
-    template = relationship("WorkoutTemplate", back_populates="assignments")
-    logs = relationship("ExerciseLog", back_populates="assigned_workout")
+    status = Column(SQLEnum(PlanStatusEnum), default=PlanStatusEnum.draft_ai)
+    plan_data = Column(JSONB, nullable=False) 
+    ai_model_version = Column(String, nullable=True)
+    
+    created_at = Column(DateTime, default=datetime.utcnow)
+    approved_at = Column(DateTime, nullable=True)
 
-class ExerciseLog(Base):
-    __tablename__ = "exercise_logs"
-    
+    client = relationship("User", foreign_keys=[client_id], back_populates="weekly_plans_as_client")
+    trainer = relationship("User", foreign_keys=[trainer_id], back_populates="weekly_plans_as_trainer")
+    comments = relationship("PlanComment", back_populates="plan")
+
+
+class PlanComment(Base):
+    """Комментарии клиента/тренера после утверждения"""
+    __tablename__ = "plan_comments"
+
     id = Column(Integer, primary_key=True, index=True)
-    assigned_workout_id = Column(Integer, ForeignKey("assigned_workouts.id"), nullable=False)
-    exercise_id = Column(Integer, ForeignKey("exercises.id"), nullable=False)
-    set_number = Column(Integer, nullable=False)
-    weight_kg = Column(Numeric(5, 2), nullable=True)
-    reps_completed = Column(Integer, nullable=True)
-    rpe = Column(Integer, nullable=True)  # 1-10
-    notes = Column(Text, nullable=True)
-    logged_at = Column(DateTime, default=datetime.utcnow)
+    plan_id = Column(Integer, ForeignKey("weekly_plans.id"), nullable=False)
+    exercise_variant_id = Column(Integer, ForeignKey("exercises.id"), nullable=True)
+    day_index = Column(Integer, nullable=True)
     
-    assigned_workout = relationship("AssignedWorkout", back_populates="logs")
-    exercise = relationship("Exercise")
+    author_role = Column(SQLEnum(AuthorRoleEnum), nullable=False)
+    author_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    comment_text = Column(Text, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    plan = relationship("WeeklyPlan", back_populates="comments")
+    author = relationship("User")

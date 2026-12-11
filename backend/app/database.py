@@ -27,3 +27,11 @@ def get_db():
         yield db
     finally:
         db.close()
+
+def get_db_session():
+    """
+    Простая функция для получения сессии БД в фоновых задачах.
+    В отличие от get_db (которая генератор для Depends), эта функция
+    просто возвращает готовую сессию.
+    """
+    return SessionLocal()

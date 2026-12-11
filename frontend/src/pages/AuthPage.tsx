@@ -1,6 +1,11 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { login, register, getTrainers } from '../api/client'
+import { login, register, getTrainers } from '../api'
+
+interface Trainer {
+  id: number
+  full_name: string
+}
 
 export default function AuthPage() {
   const [isLogin, setIsLogin] = useState(true)
@@ -9,7 +14,7 @@ export default function AuthPage() {
   const [fullName, setFullName] = useState('')
   const [role, setRole] = useState<'trainer' | 'client'>('trainer')
   const [trainerId, setTrainerId] = useState<number | null>(null)
-  const [trainers, setTrainers] = useState<any[]>([])
+  const [trainers, setTrainers] = useState<Trainer[]>([])
   const [error, setError] = useState('')
   const [isLoading, setIsLoading] = useState(false)
   const navigate = useNavigate()
@@ -37,9 +42,10 @@ export default function AuthPage() {
         await register(email, password, fullName, role, trainerId)
       }
       navigate('/dashboard')
-    } catch (err: any) {
+    } catch (err: unknown) {
+      const error = err as { response?: { data?: { detail?: string } } }
       setError(
-        err.response?.data?.detail || 'Произошла ошибка. Проверьте данные.'
+        error.response?.data?.detail || 'Произошла ошибка. Проверьте данные.'
       )
     } finally {
       setIsLoading(false)
@@ -88,7 +94,6 @@ export default function AuthPage() {
                 required
                 className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none"
               />
-
               <select
                 value={role}
                 onChange={(e) =>
@@ -99,7 +104,6 @@ export default function AuthPage() {
                 <option value="trainer">Я тренер</option>
                 <option value="client">Я клиент</option>
               </select>
-
               {role === 'client' && (
                 <select
                   value={trainerId || ''}
@@ -119,7 +123,6 @@ export default function AuthPage() {
               )}
             </>
           )}
-
           <input
             type="email"
             placeholder="Email"
@@ -137,7 +140,6 @@ export default function AuthPage() {
             minLength={6}
             className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none"
           />
-
           <button
             type="submit"
             disabled={isLoading}

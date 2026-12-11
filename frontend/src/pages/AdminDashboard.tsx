@@ -7,13 +7,26 @@ import {
   getTrainers,
   reassignClient,
   deleteClient,
-} from '../api/client'
+} from '../api'
+
+interface Trainer {
+  id: number
+  full_name: string
+  email: string
+}
+
+interface ClientData {
+  id: number
+  full_name: string
+  email: string
+  trainer_id: number | null
+}
 
 export default function AdminDashboard() {
   const navigate = useNavigate()
   const user = getCurrentUser()
-  const [clients, setClients] = useState<any[]>([])
-  const [trainers, setTrainers] = useState<any[]>([])
+  const [clients, setClients] = useState<ClientData[]>([])
+  const [trainers, setTrainers] = useState<Trainer[]>([])
   const [isLoading, setIsLoading] = useState(true)
 
   useEffect(() => {
@@ -21,31 +34,43 @@ export default function AdminDashboard() {
       navigate('/')
       return
     }
-    loadData()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
 
-  const loadData = async () => {
-    setIsLoading(true)
-    try {
-      const [cData, tData] = await Promise.all([getAllClients(), getTrainers()])
-      setClients(cData)
-      setTrainers(tData)
-    } catch (err) {
-      console.error(err)
-    } finally {
-      setIsLoading(false)
+    let isMounted = true
+
+    const fetchData = async () => {
+      try {
+        const [cData, tData] = await Promise.all([
+          getAllClients(),
+          getTrainers(),
+        ])
+        if (isMounted) {
+          setClients(cData)
+          setTrainers(tData)
+        }
+      } catch (err) {
+        console.error(err)
+      } finally {
+        if (isMounted) {
+          setIsLoading(false)
+        }
+      }
     }
-  }
+
+    fetchData()
+
+    return () => {
+      isMounted = false
+    }
+  }, [user, navigate])
 
   const handleReassign = async (clientId: number, newTrainerId: number) => {
     if (!newTrainerId) return
     try {
       await reassignClient(clientId, newTrainerId)
       alert('Клиент успешно переназначен!')
-      loadData()
-    } catch (err: any) {
-      alert(err.response?.data?.detail || 'Ошибка')
+    } catch (err: unknown) {
+      const error = err as { response?: { data?: { detail?: string } } }
+      alert(error.response?.data?.detail || 'Ошибка')
     }
   }
 
@@ -57,9 +82,9 @@ export default function AdminDashboard() {
     try {
       await deleteClient(clientId)
       alert('Клиент удален')
-      loadData()
-    } catch (err: any) {
-      alert(err.response?.data?.detail || 'Ошибка')
+    } catch (err: unknown) {
+      const error = err as { response?: { data?: { detail?: string } } }
+      alert(error.response?.data?.detail || 'Ошибка')
     }
   }
 
@@ -128,6 +153,11 @@ export default function AdminDashboard() {
                         </select>
                       </td>
                       <td className="p-4">
+                        <span className="text-sm text-gray-500 mr-3">
+                          {currentTrainer
+                            ? currentTrainer.full_name
+                            : 'Не назначен'}
+                        </span>
                         <button
                           onClick={() =>
                             handleDelete(client.id, client.full_name)

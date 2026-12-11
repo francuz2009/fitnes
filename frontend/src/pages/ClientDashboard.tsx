@@ -1,5 +1,5 @@
 import { useNavigate } from 'react-router-dom'
-import { logout, getCurrentUser } from '../api/client'
+import { logout, getCurrentUser } from '../api'
 
 export default function ClientDashboard() {
   const navigate = useNavigate()
