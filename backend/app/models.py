@@ -45,10 +45,10 @@ class User(Base):
     id = Column(Integer, primary_key=True, index=True)
     email = Column(String, unique=True, index=True, nullable=False)
     password_hash = Column(String, nullable=False)
-    full_name = Column(String, nullable=False) 
-    role = Column(String, nullable=False)     
+    full_name = Column(String, nullable=False)
+    role = Column(String, nullable=False)
     trainer_id = Column(Integer, ForeignKey("users.id"), nullable=True)
-    
+
     # Поля профиля клиента (из ТЗ)
     age = Column(Integer, nullable=True)
     fitness_level = Column(SQLEnum(FitnessLevelEnum), nullable=True)
@@ -58,7 +58,7 @@ class User(Base):
     additional_sport = Column(String, nullable=True)
     additional_sport_intensity = Column(SQLEnum(IntensityEnum), nullable=True)
     additional_sport_sessions = Column(Integer, nullable=True)
-    
+
     created_at = Column(DateTime, default=datetime.utcnow)
 
     # Отношения
@@ -73,18 +73,18 @@ class Exercise(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     canonical_exercise_id = Column(Integer, ForeignKey("exercises.id"), nullable=True)
-    
+
     name = Column(String, nullable=False)
     description = Column(Text, nullable=True)
     primary_muscles = Column(ARRAY(String), default=[])
-    movement_pattern = Column(String, nullable=True) 
+    movement_pattern = Column(String, nullable=True)
     equipment = Column(ARRAY(String), default=[])
     difficulty_level = Column(String, nullable=True)
     contraindications = Column(ARRAY(String), default=[])
-    
+
     variant_context = Column(JSONB, default={})
     is_canonical = Column(Boolean, default=False)
-    
+
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -132,11 +132,11 @@ class WeeklyPlan(Base):
     client_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     trainer_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     week_start_date = Column(DateTime, nullable=False)
-    
+
     status = Column(SQLEnum(PlanStatusEnum), default=PlanStatusEnum.draft_ai)
-    plan_data = Column(JSONB, nullable=False) 
+    plan_data = Column(JSONB, nullable=False)
     ai_model_version = Column(String, nullable=True)
-    
+
     created_at = Column(DateTime, default=datetime.utcnow)
     approved_at = Column(DateTime, nullable=True)
 
@@ -153,7 +153,7 @@ class PlanComment(Base):
     plan_id = Column(Integer, ForeignKey("weekly_plans.id"), nullable=False)
     exercise_variant_id = Column(Integer, ForeignKey("exercises.id"), nullable=True)
     day_index = Column(Integer, nullable=True)
-    
+
     author_role = Column(SQLEnum(AuthorRoleEnum), nullable=False)
     author_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     comment_text = Column(Text, nullable=False)
@@ -161,3 +161,30 @@ class PlanComment(Base):
 
     plan = relationship("WeeklyPlan", back_populates="comments")
     author = relationship("User")
+
+class PlanGenerationLog(Base):
+    """
+    Аудит-лог генерации плана.
+    Хранит полную историю: от черновика ИИ до финальной версии тренера.
+    Необходим для метрики качества и будущего fine-tuning.
+    """
+    __tablename__ = "plan_generation_logs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    plan_id = Column(Integer, ForeignKey("weekly_plans.id"), nullable=False, index=True)
+
+    # Метаданные генерации
+    model_version = Column(String, nullable=False)
+    prompt_hash = Column(String, nullable=False)  # SHA-256 хэш промпта
+    retrieved_exercise_ids = Column(JSONB, default=[])  # Какие упражнения попали в retrieval
+    warnings = Column(JSONB, default=[])  # Предупреждения Rule Engine
+
+    # Данные для сравнения
+    draft_data = Column(JSONB, nullable=False)  # Исходный черновик ИИ
+    approved_data = Column(JSONB, nullable=True)  # Финальная версия (заполняется при утверждении)
+    diff_stats = Column(JSONB, nullable=True)  # Результат plan_diff.py
+
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    # Отношения
+    plan = relationship("WeeklyPlan", backref="generation_logs")
