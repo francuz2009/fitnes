@@ -3,9 +3,18 @@ from app.models import Exercise, ExerciseVariantWeight, User
 
 CLIENT_CONTEXT_BASE_WEIGHT = 0.5
 
-def get_best_exercises_for_client(client: User, db: Session) -> list[dict]:
+
+def get_best_exercises_for_client(client: User, db: Session) -> tuple[list[dict], list[int]]:
+    """
+    Находит лучшие варианты упражнений для конкретного клиента.
+
+    Возвращает:
+        - Список упражнений для промпта
+        - Список ID этих упражнений (для аудита)
+    """
     canonicals = db.query(Exercise).filter(Exercise.is_canonical == True).all()
     allowed_variants = []
+    retrieved_ids = []
     limitations = client.extracted_limitations or []
 
     for canon in canonicals:
@@ -60,5 +69,6 @@ def get_best_exercises_for_client(client: User, db: Session) -> list[dict]:
                 "primary_muscles": best_variant.primary_muscles,
                 "movement_pattern": best_variant.movement_pattern,
             })
+            retrieved_ids.append(best_variant.id)
 
-    return allowed_variants
+    return allowed_variants, retrieved_ids
