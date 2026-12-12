@@ -2,7 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 # Импорт всех роутеров
-from app.routers import auth, users, exercises, trainers, admins, plans, public, legacy_workouts
+from app.routers import auth, users, exercises, trainers, admins, plans, public
 
 app = FastAPI(title="Fitness AI API", version="1.0.0")
 
@@ -23,7 +23,6 @@ app.include_router(trainers.router)
 app.include_router(admins.router)
 app.include_router(plans.router)
 app.include_router(public.router)
-app.include_router(legacy_workouts.router)
 
 @app.get("/")
 def root():
