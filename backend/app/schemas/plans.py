@@ -1,5 +1,6 @@
-from pydantic import BaseModel
-from typing import List, Literal 
+# app/schemas/plans.py
+from pydantic import BaseModel, Field
+from typing import List, Optional, Literal
 
 # --- Legacy / Простые планы ---
 class WorkoutItem(BaseModel):
@@ -44,11 +45,12 @@ class WorkoutTemplateResponse(BaseModel):
 # --- Недельные планы (Новое ядро по ТЗ) ---
 class PlannedExercise(BaseModel):
     exercise_variant_id: int
-    exercise_name: str  
+    exercise_name: str
     sets: int | None = None
     reps: str | None = None
     intensity_note: str | None = None
     rationale: str
+    weight_kg: float | None = None  # <-- Добавлено поле для рабочего веса
 
 class TrainingDay(BaseModel):
     day_of_week: int  # 1=Понедельник, 7=Воскресенье
@@ -58,5 +60,29 @@ class TrainingDay(BaseModel):
 class WeeklyPlanDraft(BaseModel):
     week_number: int
     days: list[TrainingDay]
+    agent_notes: str
+    warnings: list[str] = []
+
+# --- Разовые тренировки (Workout Builder) ---
+class SingleWorkoutRequest(BaseModel):
+    focus: str = Field(description="Группа мышц или цель (например, 'legs', 'chest', 'full_body')")
+    exercise_count: int = Field(ge=1, le=10, description="Желаемое количество упражнений")
+    duration_minutes: int | None = None
+    comments: str = ""
+
+class SingleWorkoutExercise(BaseModel):
+    exercise_variant_id: int
+    exercise_name: str
+    sets: int
+    reps: str
+    rest_sec: int
+    intensity_note: str
+    rationale: str
+    weight_kg: float | None = None
+
+class SingleWorkoutDraft(BaseModel):
+    focus: str
+    estimated_duration_min: int
+    exercises: list[SingleWorkoutExercise]
     agent_notes: str
     warnings: list[str] = []

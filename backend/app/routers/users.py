@@ -1,3 +1,6 @@
+# app/routers/users.py
+import logging
+
 from fastapi import APIRouter, Depends, BackgroundTasks
 from sqlalchemy.orm import Session
 
@@ -7,6 +10,8 @@ from app.schemas import UserProfileUpdate
 from app.auth import get_current_user
 from app.services.profile_service import extract_limitations_task
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/api/users", tags=["Users"])
 
 
@@ -15,47 +20,65 @@ def update_user_profile(
     profile_update: UserProfileUpdate,
     background_tasks: BackgroundTasks,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
 ):
     """
     Обновление профиля пользователя.
-    Если передан free_text_notes, запускает асинхронную задачу извлечения ограничений.
+
+    Если передан free_text_notes, запускает фоновую задачу извлечения ограничений.
+    Если additional_sport установлен в None — автоматически очищает зависимые поля
+    (intensity/sessions), чтобы не остались «висячие» значения от прошлой конфигурации.
     """
-    # 1. Мгновенно сохраняем все текстовые поля профиля
+    # 1. Сохраняем все переданные поля
     update_data = profile_update.model_dump(exclude_unset=True)
 
     for field, value in update_data.items():
         setattr(current_user, field, value)
 
+    # 2. Если клиент явно убрал вид спорта — чистим зависимые поля.
+    #    Без этого rule engine правило 4 (перетренированность) может
+    #    некорректно сработать на устаревших intensity/sessions.
+    if "additional_sport" in update_data and update_data["additional_sport"] is None:
+        current_user.additional_sport_intensity = None
+        current_user.additional_sport_sessions = None
+
     db.commit()
     db.refresh(current_user)
 
-    # 2. Если есть новый свободный текст, запускаем фоновую задачу
+    # 3. Если есть новый свободный текст — запускаем извлечение ограничений в фоне
     if profile_update.free_text_notes is not None:
         background_tasks.add_task(
             extract_limitations_task,
             current_user.id,
             profile_update.free_text_notes,
-            get_db_session
+            get_db_session,
         )
-        print(f"🚀 Запущена фоновая задача извлечения ограничений для пользователя {current_user.id}")
+        logger.info(
+            "update_user_profile: queued limitations extraction user_id=%s",
+            current_user.id,
+        )
 
     return {
         "message": "Профиль успешно обновлен. Ограничения извлекаются в фоне.",
         "user": {
             "id": current_user.id,
             "full_name": current_user.full_name,
+            "age": current_user.age,
             "fitness_level": current_user.fitness_level,
+            "weekly_sessions": current_user.weekly_sessions,
             "free_text_notes": current_user.free_text_notes,
-            "extracted_limitations": current_user.extracted_limitations,  # Пока старые, обновятся в фоне
-        }
+            "extracted_limitations": current_user.extracted_limitations,  # обновятся в фоне
+            "additional_sport": current_user.additional_sport,
+            "additional_sport_intensity": current_user.additional_sport_intensity,
+            "additional_sport_sessions": current_user.additional_sport_sessions,
+        },
     }
 
 
 @router.get("/profile")
 def get_user_profile(
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
 ):
     """Получить текущий профиль пользователя."""
     return {

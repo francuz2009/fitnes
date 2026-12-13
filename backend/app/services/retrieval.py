@@ -1,74 +1,131 @@
+"""
+Retrieval лучших вариантов упражнений для клиента.
+Поддерживает опциональный фильтр по фокусу (для разовых тренировок).
+
+"""
+import logging
 from sqlalchemy.orm import Session
+
 from app.models import Exercise, ExerciseVariantWeight, User
 
-CLIENT_CONTEXT_BASE_WEIGHT = 0.5
+logger = logging.getLogger(__name__)
+
+CLIENT_CONTEXT_WEIGHT = 0.5
 
 
-def get_best_exercises_for_client(client: User, db: Session) -> tuple[list[dict], list[int]]:
-    """
-    Находит лучшие варианты упражнений для конкретного клиента.
+def _matches_focus(exercise: Exercise, focus: str) -> bool:
+    """True, если упражнение попадает в фокус (по мышцам или паттерну)."""
+    f = focus.lower().strip()
+    if f in {"full_body", "all", "все"}:
+        return True
 
-    Возвращает:
-        - Список упражнений для промпта
-        - Список ID этих упражнений (для аудита)
-    """
-    canonicals = db.query(Exercise).filter(Exercise.is_canonical == True).all()
-    allowed_variants = []
-    retrieved_ids = []
+    for m in (exercise.primary_muscles or []):
+        m_l = m.lower()
+        if f in m_l or m_l in f:
+            return True
+
+    mp = (exercise.movement_pattern or "").lower()
+    if mp and (f in mp or mp in f):
+        return True
+
+    return False
+
+
+def get_best_exercises_for_client(
+    client: User,
+    db: Session,
+    focus: str | None = None,
+) -> tuple[list[dict], list[int]]:
     limitations = client.extracted_limitations or []
 
+    # 1. Один запрос — все упражнения
+    all_exercises: list[Exercise] = db.query(Exercise).order_by(Exercise.id).all()
+
+    # 2. Контексты
+    context_keys: list[str] = []
+    if client.fitness_level:
+        context_keys.append(f"level:{client.fitness_level}")
+    for lim in limitations:
+        context_keys.append(f"limitation:{lim}")
+    context_keys.append(f"client:{client.id}")
+
+    # 3. Один запрос — все веса нужных контекстов
+    variant_ids = [e.id for e in all_exercises]
+    weights_by_variant: dict[int, dict[str, float]] = {}
+    if variant_ids and context_keys:
+        rows = (
+            db.query(ExerciseVariantWeight)
+            .filter(
+                ExerciseVariantWeight.variant_id.in_(variant_ids),
+                ExerciseVariantWeight.context_key.in_(context_keys),
+            )
+            .all()
+        )
+        for row in rows:
+            weights_by_variant.setdefault(row.variant_id, {})[row.context_key] = row.weight
+
+    # 4. Группировка canonical → [варианты + canonical]
+    canonicals = [e for e in all_exercises if e.is_canonical]
+    variants_by_canonical: dict[int, list[Exercise]] = {c.id: [c] for c in canonicals}
+    for e in all_exercises:
+        if not e.is_canonical and e.canonical_exercise_id:
+            variants_by_canonical.setdefault(e.canonical_exercise_id, []).append(e)
+
+    # 5. Скоринг
+    allowed: list[dict] = []
+    retrieved_ids: list[int] = []
+    skipped_contraindicated = 0
+    skipped_no_variants = 0
+    skipped_focus = 0
+
     for canon in canonicals:
-        variants = db.query(Exercise).filter(
-            Exercise.canonical_exercise_id == canon.id
-        ).all()
-        variants.append(canon)
+        candidates: list[tuple[float, int, Exercise]] = []
 
-        best_variant = None
-        max_weight = -1.0
-
-        for variant in variants:
-            if variant.contraindications and any(
-                limit in variant.contraindications for limit in limitations
+        for variant in variants_by_canonical.get(canon.id, []):
+            # filter focus (по самому варианту или канонике)
+            if focus and not (
+                _matches_focus(variant, focus) or _matches_focus(canon, focus)
             ):
+                skipped_focus += 1
                 continue
 
-            current_weight = 0.0
+            # противопоказания
+            if variant.contraindications and any(
+                lim in variant.contraindications for lim in limitations
+            ):
+                skipped_contraindicated += 1
+                continue
 
+            ctx = weights_by_variant.get(variant.id, {})
+            score = 0.0
             if client.fitness_level:
-                w_level = db.query(ExerciseVariantWeight).filter_by(
-                    variant_id=variant.id,
-                    context_key=f"level:{client.fitness_level}"
-                ).first()
-                if w_level:
-                    current_weight += w_level.weight
+                score += ctx.get(f"level:{client.fitness_level}", 0.0)
+            for lim in limitations:
+                score += ctx.get(f"limitation:{lim}", 0.0)
+            score += ctx.get(f"client:{client.id}", 0.0) * CLIENT_CONTEXT_WEIGHT
 
-            for limit in limitations:
-                w_lim = db.query(ExerciseVariantWeight).filter_by(
-                    variant_id=variant.id,
-                    context_key=f"limitation:{limit}"
-                ).first()
-                if w_lim:
-                    current_weight += w_lim.weight
+            is_canonical = 1 if variant.id == canon.id else 0
+            candidates.append((score, is_canonical, variant))
 
-            w_client = db.query(ExerciseVariantWeight).filter_by(
-                variant_id=variant.id,
-                context_key=f"client:{client.id}"
-            ).first()
-            if w_client:
-                current_weight += w_client.weight * CLIENT_CONTEXT_BASE_WEIGHT
+        if not candidates:
+            skipped_no_variants += 1
+            continue
 
-            if current_weight > max_weight:
-                max_weight = current_weight
-                best_variant = variant
+        _, _, best = max(candidates, key=lambda t: (t[0], t[1], -t[2].id))
+        allowed.append({
+            "id": best.id,
+            "name": best.name,
+            "primary_muscles": best.primary_muscles,
+            "equipment": best.equipment or [],
+            "movement_pattern": best.movement_pattern,
+            "difficulty_level": best.difficulty_level,
+        })
+        retrieved_ids.append(best.id)
 
-        if best_variant:
-            allowed_variants.append({
-                "id": best_variant.id,
-                "name": best_variant.name,
-                "description": best_variant.description,
-                "primary_muscles": best_variant.primary_muscles,
-                "movement_pattern": best_variant.movement_pattern,
-            })
-            retrieved_ids.append(best_variant.id)
-
-    return allowed_variants, retrieved_ids
+    logger.info(
+        "retrieval: client_id=%s focus=%s canonicals=%d allowed=%d "
+        "skipped_focus=%d skipped_contra=%d skipped_empty=%d",
+        client.id, focus, len(canonicals), len(allowed),
+        skipped_focus, skipped_contraindicated, skipped_no_variants,
+    )
+    return allowed, retrieved_ids

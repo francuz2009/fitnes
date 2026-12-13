@@ -1,77 +1,78 @@
-# app/services/plan_diff.py
 """
-Сервис для вычисления разницы (diff) между черновиком ИИ и утверждённым планом.
-Необходим для метрики качества и будущего сбора датасета для fine-tuning.
+Diff между черновиком ИИ и финальным планом тренера.
+Ключ: (day_of_week, exercise_variant_id) — чтобы корректно считать
+удаления/добавления даже если упражнение повторяется в разных днях.
 """
 from typing import Any
 
-def compute_plan_diff(draft_data: dict, approved_data: dict) -> dict:
-    """
-    Сравнивает JSON-структуры draft_ai и approved плана.
-    Возвращает структурированную статистику изменений.
-    """
-    diff_stats = {
-        "total_exercises_in_draft": 0,
-        "total_exercises_approved": 0,
-        "exercises_removed": 0,
-        "exercises_added": 0,
-        "exercises_modified": 0,
-        "modifications_details": []
-    }
+_CHANGE_FIELDS = ("sets", "reps", "intensity_note", "weight_kg")
 
-    draft_days = draft_data.get("days", [])
-    approved_days = approved_data.get("days", [])
 
-    # Собираем все упражнения из черновика по их variant_id для быстрого поиска
-    draft_exercises_map = {}
-    for day in draft_days:
-        for ex in day.get("exercises", []):
+def _collect(data: dict) -> dict[tuple[int, int], dict]:
+    out: dict[tuple[int, int], dict] = {}
+    for day in (data.get("days") or []):
+        dow = day.get("day_of_week")
+        for ex in (day.get("exercises") or []):
             v_id = ex.get("exercise_variant_id")
-            if v_id:
-                draft_exercises_map[v_id] = ex
-                diff_stats["total_exercises_in_draft"] += 1
-
-    # Анализируем утверждённый план
-    approved_variant_ids = set()
-    for day in approved_days:
-        for ex in day.get("exercises", []):
-            v_id = ex.get("exercise_variant_id")
-            if not v_id:
+            if v_id is None or dow is None:
                 continue
+            out[(dow, v_id)] = ex
+    return out
 
-            approved_variant_ids.add(v_id)
-            diff_stats["total_exercises_approved"] += 1
 
-            if v_id in draft_exercises_map:
-                # Упражнение было в черновике, проверяем, изменил ли его тренер
-                draft_ex = draft_exercises_map[v_id]
+def compute_plan_diff(draft_data: dict, approved_data: dict) -> dict:
+    draft_map = _collect(draft_data or {})
+    approved_map = _collect(approved_data or {})
 
-                sets_changed = draft_ex.get("sets") != ex.get("sets")
-                reps_changed = draft_ex.get("reps") != ex.get("reps")
-                note_changed = draft_ex.get("intensity_note") != ex.get("intensity_note")
+    draft_keys = set(draft_map.keys())
+    approved_keys = set(approved_map.keys())
 
-                if sets_changed or reps_changed or note_changed:
-                    diff_stats["exercises_modified"] += 1
-                    diff_stats["modifications_details"].append({
-                        "exercise_id": v_id,
-                        "exercise_name": ex.get("exercise_name"),
-                        "changes": {
-                            "sets": {"old": draft_ex.get("sets"), "new": ex.get("sets")} if sets_changed else None,
-                            "reps": {"old": draft_ex.get("reps"), "new": ex.get("reps")} if reps_changed else None,
-                            "intensity_note": {"old": draft_ex.get("intensity_note"), "new": ex.get("intensity_note")} if note_changed else None,
-                        }
-                    })
-            else:
-                # Тренер добавил новое упражнение, которого не было в черновике
-                diff_stats["exercises_added"] += 1
+    removed_keys = draft_keys - approved_keys
+    added_keys = approved_keys - draft_keys
+    common_keys = draft_keys & approved_keys
 
-    diff_stats["exercises_removed"] = len(draft_exercises_map) - (diff_stats["exercises_modified"] + (diff_stats["total_exercises_approved"] - diff_stats["exercises_added"]))
-    # Корректировка, если формула выше дала отрицательное значение из-за логики подсчета
-    if diff_stats["exercises_removed"] < 0:
-        diff_stats["exercises_removed"] = max(0, len(draft_exercises_map) - len(approved_variant_ids.intersection(draft_exercises_map.keys())))
+    modifications: list[dict] = []
+    for key in common_keys:
+        d = draft_map[key]
+        a = approved_map[key]
+        changes = {}
+        for field in _CHANGE_FIELDS:
+            if d.get(field) != a.get(field):
+                changes[field] = {"old": d.get(field), "new": a.get(field)}
+        if changes:
+            modifications.append({
+                "day_of_week": key[0],
+                "exercise_variant_id": key[1],
+                "exercise_name": a.get("exercise_name"),
+                "changes": changes,
+            })
 
-    total_changes = diff_stats["exercises_modified"] + diff_stats["exercises_added"] + diff_stats["exercises_removed"]
-    base_count = max(1, diff_stats["total_exercises_in_draft"])
-    diff_stats["change_percentage"] = round((total_changes / base_count) * 100, 2)
+    total_changes = len(removed_keys) + len(added_keys) + len(modifications)
+    base = max(1, len(draft_keys))
+    change_percentage = round(total_changes / base * 100, 2)
 
-    return diff_stats
+    return {
+        "total_exercises_in_draft": len(draft_keys),
+        "total_exercises_approved": len(approved_keys),
+        "exercises_removed": len(removed_keys),
+        "exercises_added": len(added_keys),
+        "exercises_modified": len(modifications),
+        "removed_details": [
+            {
+                "day_of_week": k[0],
+                "exercise_variant_id": k[1],
+                "exercise_name": draft_map[k].get("exercise_name"),
+            }
+            for k in sorted(removed_keys)
+        ],
+        "added_details": [
+            {
+                "day_of_week": k[0],
+                "exercise_variant_id": k[1],
+                "exercise_name": approved_map[k].get("exercise_name"),
+            }
+            for k in sorted(added_keys)
+        ],
+        "modifications_details": modifications,
+        "change_percentage": change_percentage,
+    }

@@ -1,36 +1,41 @@
-"""
-Сервис для асинхронной обработки профиля клиента.
-"""
+# app/services/profile_service.py
+"""Фоновая обработка профиля: извлечение ограничений из свободного текста."""
+import logging
+
 from sqlalchemy.orm import Session
+
 from app.models import User
 from app.services.agent.parse_notes import extract_limitations_from_text
+
+logger = logging.getLogger(__name__)
 
 
 def extract_limitations_task(user_id: int, notes: str, db_session_factory) -> None:
     """
-    Фоновая задача: извлекает ограничения из свободного текста клиента.
-    Вызывается асинхронно после сохранения профиля.
+    Извлекает ограничения через LLM и сохраняет в User.extracted_limitations.
+    При ошибке LLM — БРОСАЕТ наверх, чтобы вызвавший мог записать extraction_failed
+    (например, в лог профиля или в PlanGenerationLog.warnings).
     """
     db = db_session_factory()
     try:
         user = db.query(User).filter(User.id == user_id).first()
         if not user:
-            print(f"❌ Пользователь {user_id} не найден")
+            logger.warning("extract_limitations: user_id=%s not found", user_id)
             return
 
-        # Извлекаем ограничения через LLM
         limitations = extract_limitations_from_text(notes)
 
-        # Обновляем поле в БД
         user.extracted_limitations = limitations
         db.commit()
 
-        print(f"✅ Ограничения для пользователя {user_id} обновлены: {limitations}")
-
-    except Exception as e:
-        print(f"❌ Ошибка извлечения ограничений: {e}")
-        import traceback
-        traceback.print_exc()
+        logger.info(
+            "extract_limitations: user_id=%s count=%d limitations=%s",
+            user_id, len(limitations), limitations,
+        )
+    except Exception:
+        logger.exception("extract_limitations: failed user_id=%s", user_id)
         db.rollback()
+        # signal наверх — вызывающий код решает, блокировать генерацию или нет
+        raise
     finally:
         db.close()

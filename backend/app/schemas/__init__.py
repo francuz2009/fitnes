@@ -1,19 +1,32 @@
+"""
+Единая точка экспорта для всех Pydantic схем.
+Позволяет импортировать модели напрямую из app.schemas
+"""
+
 from .auth import UserRegister, UserLogin, TokenResponse
-from .users import UserProfile, NotesInsight, UserProfileUpdate, ClientResponse
+from .users import UserProfile, UserProfileUpdate, ClientResponse
 from .exercises import ExerciseCreate, ExerciseResponse
 from .plans import (
-    WorkoutItem, WorkoutPlan,
-    TemplateExerciseItem, WorkoutTemplateCreate, WorkoutTemplateResponse,
-    PlannedExercise, TrainingDay, WeeklyPlanDraft
+    WorkoutItem,
+    WorkoutPlan,
+    WorkoutTemplateCreate,
+    WorkoutTemplateResponse,
+    PlannedExercise,
+    TrainingDay,
+    WeeklyPlanDraft,
+    SingleWorkoutRequest,
+    SingleWorkoutExercise,
+    SingleWorkoutDraft,
 )
 from .trainers import AssignWorkoutRequest
 
 __all__ = [
     "UserRegister", "UserLogin", "TokenResponse",
-    "UserProfile", "NotesInsight", "UserProfileUpdate", "ClientResponse",
+    "UserProfile", "UserProfileUpdate", "ClientResponse",
     "ExerciseCreate", "ExerciseResponse",
     "WorkoutItem", "WorkoutPlan",
-    "TemplateExerciseItem", "WorkoutTemplateCreate", "WorkoutTemplateResponse",
+    "WorkoutTemplateCreate", "WorkoutTemplateResponse",
     "PlannedExercise", "TrainingDay", "WeeklyPlanDraft",
-    "AssignWorkoutRequest"
+    "SingleWorkoutRequest", "SingleWorkoutExercise", "SingleWorkoutDraft",
+    "AssignWorkoutRequest",
 ]

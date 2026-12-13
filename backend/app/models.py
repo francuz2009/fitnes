@@ -162,12 +162,31 @@ class PlanComment(Base):
     plan = relationship("WeeklyPlan", back_populates="comments")
     author = relationship("User")
 
+class ClientPerformanceLog(Base):
+    """
+    История выполнения упражнений клиентом.
+    Используется для подстановки рабочих весов при генерации плана.
+    """
+    __tablename__ = "client_performance_logs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    client_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    exercise_variant_id = Column(Integer, ForeignKey("exercises.id"), nullable=False, index=True)
+
+    # Данные выполнения
+    weight_kg = Column(Float, nullable=True)
+    reps_done = Column(String, nullable=True)
+    sets_done = Column(Integer, nullable=True)
+
+    # Метаданные
+    performed_at = Column(DateTime, default=datetime.utcnow)
+    notes = Column(String, nullable=True)
+
+    # Отношения
+    client = relationship("User", foreign_keys=[client_id])
+    exercise = relationship("Exercise", foreign_keys=[exercise_variant_id])
+
 class PlanGenerationLog(Base):
-    """
-    Аудит-лог генерации плана.
-    Хранит полную историю: от черновика ИИ до финальной версии тренера.
-    Необходим для метрики качества и будущего fine-tuning.
-    """
     __tablename__ = "plan_generation_logs"
 
     id = Column(Integer, primary_key=True, index=True)
@@ -175,16 +194,15 @@ class PlanGenerationLog(Base):
 
     # Метаданные генерации
     model_version = Column(String, nullable=False)
-    prompt_hash = Column(String, nullable=False)  # SHA-256 хэш промпта
-    retrieved_exercise_ids = Column(JSONB, default=[])  # Какие упражнения попали в retrieval
-    warnings = Column(JSONB, default=[])  # Предупреждения Rule Engine
+    prompt_version = Column(String, nullable=False, default="unknown")  # ← NEW
+    prompt_hash = Column(String, nullable=False)
+    retrieved_exercise_ids = Column(JSONB, default=[])
+    warnings = Column(JSONB, default=[])
 
-    # Данные для сравнения
-    draft_data = Column(JSONB, nullable=False)  # Исходный черновик ИИ
-    approved_data = Column(JSONB, nullable=True)  # Финальная версия (заполняется при утверждении)
-    diff_stats = Column(JSONB, nullable=True)  # Результат plan_diff.py
+    draft_data = Column(JSONB, nullable=False)
+    approved_data = Column(JSONB, nullable=True)
+    diff_stats = Column(JSONB, nullable=True)
 
     created_at = Column(DateTime, default=datetime.utcnow)
 
-    # Отношения
     plan = relationship("WeeklyPlan", backref="generation_logs")
