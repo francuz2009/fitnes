@@ -1,4 +1,3 @@
-# app/services/weight_updater.py
 """
 Flywheel весов: система учится на решениях тренера.
 

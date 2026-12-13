@@ -1,4 +1,3 @@
-# app/services/performance_service.py
 """История выполнения упражнений клиентом."""
 import logging
 from sqlalchemy import desc

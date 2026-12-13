@@ -1,4 +1,3 @@
-# app/routers/users.py
 import logging
 
 from fastapi import APIRouter, Depends, BackgroundTasks

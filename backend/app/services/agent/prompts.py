@@ -36,6 +36,9 @@ PLAN_SYSTEM_PROMPT = """Ты профессиональный фитнес-ме�
 FEW_SHOT_EXAMPLE = """ПРИМЕР (формат ответа, не копируй содержательно):
 {"week_number":1,"days":[{"day_of_week":1,"focus":"full_body","exercises":[{"exercise_variant_id":12,"exercise_name":"Приседания со штангой","sets":3,"reps":"10-12","intensity_note":"RPE 6","rationale":"базовое движение для новичка"}]}],"agent_notes":"Стартовый план для новичка.","warnings":[]}"""
 
+PREVIOUS_COMMENTS_HEADER = """ПРЕДЫДУЩИЕ КОММЕНТАРИИ КЛИЕНТА (учти при составлении):
+{lines}
+"""
 
 def _linearize_exercises(allowed_exercises: list[dict]) -> str:
     lines = []
@@ -50,15 +53,35 @@ def _linearize_exercises(allowed_exercises: list[dict]) -> str:
     return "\n".join(lines)
 
 
+def _format_previous_comments(comments: list[dict] | None) -> str:
+    """Форматирует комментарии клиента для вставки в промпт."""
+    if not comments:
+        return ""
+    lines = []
+    for c in comments:
+        ref = ""
+        if c.get("variant_id"):
+            ref = f"упражнение variant_id={c['variant_id']}"
+        elif c.get("day_index") is not None:
+            ref = f"день index={c['day_index']}"
+        else:
+            ref = "весь план"
+        weeks = c.get("weeks_ago", 0)
+        when = f"{weeks} нед. назад" if weeks > 0 else "недавно"
+        lines.append(f'- [{ref}, {when}]: "{c["text"]}"')
+    return PREVIOUS_COMMENTS_HEADER.format(lines="\n".join(lines))
+
+
 def build_plan_prompt(
     client_profile: dict,
     allowed_exercises: list[dict],
     weekly_sessions: int,
+    previous_comments: list[dict] | None = None,
 ) -> str:
     ex_context = _linearize_exercises(allowed_exercises)
-
     notes = (client_profile.get("free_text_notes") or "").strip()
     notes_block = f"\n<client_notes>{notes}</client_notes>" if notes else ""
+    comments_block = _format_previous_comments(previous_comments)
 
     return f"""{PLAN_SYSTEM_PROMPT}
 
@@ -68,21 +91,13 @@ def build_plan_prompt(
 - Ограничения (строго избегать): {client_profile.get('extracted_limitations') or 'Нет'}
 - Доп. спорт: {client_profile.get('additional_sport') or 'Нет'} (интенсивность: {client_profile.get('additional_sport_intensity') or 'не указана'}){notes_block}
 
+{comments_block}
 ДОСТУПНЫЕ УПРАЖНЕНИЯ (ID | название | паттерн | противопоказания):
 {ex_context}
 
 {FEW_SHOT_EXAMPLE}
 
 Составь план строго по схеме."""
-
-
-LIMITATIONS_EXTRACTION_PROMPT = """Ты ассистент фитнес-тренера.
-Проанализируй текст клиента и извлеки ВСЕ физические ограничения, боли, травмы
-или противопоказания. Каждое ограничение — короткая фраза.
-
-Текст клиента: <client_notes>__CLIENT_NOTES__</client_notes>
-
-Отвечай строго по схеме. Если ограничений нет — верни пустой массив."""
 
 
 def build_extraction_prompt(notes: str) -> str:
