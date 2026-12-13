@@ -1,4 +1,3 @@
-# app/schemas/users.py
 from pydantic import BaseModel, Field, model_validator
 from typing import Literal, List, Optional
 

@@ -143,6 +143,12 @@ class WeeklyPlan(Base):
     client = relationship("User", foreign_keys=[client_id], back_populates="weekly_plans_as_client")
     trainer = relationship("User", foreign_keys=[trainer_id], back_populates="weekly_plans_as_trainer")
     comments = relationship("PlanComment", back_populates="plan")
+    versions = relationship(
+        "PlanVersion",
+        back_populates="plan",
+        order_by="PlanVersion.version_number",
+        cascade="all, delete-orphan",
+    )
 
 
 class PlanComment(Base):
@@ -187,22 +193,72 @@ class ClientPerformanceLog(Base):
     exercise = relationship("Exercise", foreign_keys=[exercise_variant_id])
 
 class PlanGenerationLog(Base):
+    """
+    Аудит-лог генерации плана.
+    Хранит полную историю: от черновика ИИ до финальной версии тренера.
+    Необходим для метрики качества и будущего fine-tuning.
+    """
     __tablename__ = "plan_generation_logs"
 
     id = Column(Integer, primary_key=True, index=True)
     plan_id = Column(Integer, ForeignKey("weekly_plans.id"), nullable=False, index=True)
 
+    # кто запустил генерацию (тренер/админ)
+    initiated_by_user_id = Column(
+        Integer,
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+
     # Метаданные генерации
     model_version = Column(String, nullable=False)
-    prompt_version = Column(String, nullable=False, default="unknown")  # ← NEW
+    prompt_version = Column(String, nullable=False, default="unknown")
     prompt_hash = Column(String, nullable=False)
     retrieved_exercise_ids = Column(JSONB, default=[])
     warnings = Column(JSONB, default=[])
 
+    # Данные для сравнения
     draft_data = Column(JSONB, nullable=False)
     approved_data = Column(JSONB, nullable=True)
     diff_stats = Column(JSONB, nullable=True)
 
     created_at = Column(DateTime, default=datetime.utcnow)
 
+    # Отношения
     plan = relationship("WeeklyPlan", backref="generation_logs")
+    initiator = relationship("User", foreign_keys=[initiated_by_user_id])
+
+class PlanVersion(Base):
+    """
+    Append-only история версий плана.
+    Каждое изменение plan_data (генерация, PUT, approve, revert) — новая запись.
+    Ни одна версия не удаляется и не перезаписывается.
+    """
+    __tablename__ = "plan_versions"
+    __table_args__ = (
+        UniqueConstraint("plan_id", "version_number", name="uq_plan_version_number"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    plan_id = Column(
+        Integer,
+        ForeignKey("weekly_plans.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    version_number = Column(Integer, nullable=False)
+    status_snapshot = Column(String, nullable=False)
+    plan_data = Column(JSONB, nullable=False)
+    change_source = Column(String, nullable=False)
+    changed_by_user_id = Column(
+        Integer,
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    reason = Column(String, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+
+    plan = relationship("WeeklyPlan", back_populates="versions")
+    changed_by = relationship("User", foreign_keys=[changed_by_user_id])

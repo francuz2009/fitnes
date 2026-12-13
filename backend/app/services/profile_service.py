@@ -1,4 +1,3 @@
-# app/services/profile_service.py
 """Фоновая обработка профиля: извлечение ограничений из свободного текста."""
 import logging
 

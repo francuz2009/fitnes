@@ -1,21 +1,106 @@
-from fastapi import APIRouter, Depends, BackgroundTasks, HTTPException, status
-from sqlalchemy.orm import Session
+
+import logging
 import uuid
 from datetime import datetime, timezone
 
-from app.database import get_db, get_db_session
-from app.models import User, WeeklyPlan, PlanGenerationLog
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
+from sqlalchemy.orm import Session
+
 from app.auth import get_current_user
+from app.database import get_db, get_db_session
+from app.models import PlanGenerationLog, User, WeeklyPlan
+from app.schemas.plans import (
+    ExerciseAddRequest,
+    ExerciseReplaceRequest,
+    ExerciseUpdateRequest,
+    GeneratePlanRequest,
+    PlanCommentCreate,
+    PlanCommentResponse,
+    PlanPeriod,
+    PlanVersionDetail,
+    PlanVersionSummary,
+    RevertResponse,
+)
+from app.services import plan_edit_service,plan_version_service
+from app.services.audit_service import finalize_plan_audit
+from app.services.comment_service import create_comment, get_plan_comments
 from app.services.plan_service import (
-    generate_plan_task,
-    generation_tasks,
-    cleanup_old_tasks,
     TASK_TTL_MINUTES,
+    cleanup_old_tasks,
+    generate_month_plan_task,
+    generate_plan_task,
+    generate_single_plan_task,
+    generation_tasks,
 )
 from app.services.weight_updater import on_plan_approved
-from app.services.audit_service import finalize_plan_audit
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/plans", tags=["Plans"])
+
+
+# ─── Генерация ────────────────────────────────────────────────────────────────
+
+@router.post("/generate")
+def generate_plan_endpoint(
+    request: GeneratePlanRequest,
+    background_tasks: BackgroundTasks,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Единая точка генерации:
+      - period=single: focus + exercise_count (+ duration_minutes)
+      - period=week: недельный план (weekly_sessions опционален)
+      - period=month: 4 недели последовательно (weekly_sessions опционален)
+    """
+    if current_user.role not in ["trainer", "admin"]:
+        raise HTTPException(status_code=403, detail="Только тренер может генерировать планы")
+
+    client = db.query(User).filter(User.id == request.client_id).first()
+    if not client:
+        raise HTTPException(status_code=404, detail="Клиент не найден")
+    if current_user.role == "trainer" and client.trainer_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Клиент не привязан к вам")
+
+    task_id = str(uuid.uuid4())
+
+    if request.period == PlanPeriod.single:
+        background_tasks.add_task(
+            generate_single_plan_task,
+            request.client_id,
+            task_id,
+            request.focus,
+            request.exercise_count,
+            request.duration_minutes,
+            get_db_session,
+            initiated_by_user_id=current_user.id,
+        )
+    elif request.period == PlanPeriod.week:
+        background_tasks.add_task(
+            generate_plan_task,
+            request.client_id,
+            task_id,
+            get_db_session,
+            request.weekly_sessions,
+            initiated_by_user_id=current_user.id,
+        )
+    elif request.period == PlanPeriod.month:
+        background_tasks.add_task(
+            generate_month_plan_task,
+            request.client_id,
+            task_id,
+            request.weekly_sessions,
+            get_db_session,
+            initiated_by_user_id=current_user.id,
+        )
+
+    return {
+        "task_id": task_id,
+        "period": request.period,
+        "status": "processing",
+        "message": f"Генерация ({request.period}) запущена.",
+    }
 
 
 @router.post("/generate_draft")
@@ -25,10 +110,10 @@ def trigger_plan_generation(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    """Legacy-эндпоинт недельной генерации (для обратной совместимости с UI)."""
     if current_user.role not in ["trainer", "admin"]:
         raise HTTPException(status_code=403, detail="Только тренер может генерировать планы")
 
-    # Проверяем, что клиент существует и принадлежит тренеру
     client = db.query(User).filter(User.id == client_id).first()
     if not client:
         raise HTTPException(status_code=404, detail="Клиент не найден")
@@ -36,7 +121,14 @@ def trigger_plan_generation(
         raise HTTPException(status_code=403, detail="Клиент не привязан к вам")
 
     task_id = str(uuid.uuid4())
-    background_tasks.add_task(generate_plan_task, client_id, task_id, get_db_session)
+    background_tasks.add_task(
+        generate_plan_task,
+        client_id,
+        task_id,
+        get_db_session,
+        None,
+        current_user.id,
+    )
 
     return {
         "task_id": task_id,
@@ -47,7 +139,7 @@ def trigger_plan_generation(
 
 @router.get("/tasks/{task_id}")
 def check_generation_status(task_id: str):
-    """Проверяет статус фоновой задачи. Помечает старые задачи как failed (TTL)."""
+    """Статус фоновой задачи. Помечает старые задачи как failed (TTL)."""
     cleanup_old_tasks()
 
     task = generation_tasks.get(task_id)
@@ -61,7 +153,6 @@ def check_generation_status(task_id: str):
     if created_at_str:
         try:
             created_at = datetime.fromisoformat(created_at_str)
-            # created_at — aware (пишется как datetime.now(timezone.utc).isoformat())
             age_minutes = (
                 datetime.now(timezone.utc) - created_at
             ).total_seconds() / 60
@@ -72,11 +163,12 @@ def check_generation_status(task_id: str):
                     f"Превышено время ожидания ({TASK_TTL_MINUTES} мин). Попробуйте снова."
                 )
         except (ValueError, TypeError):
-            # Если формат created_at битый — не ломаем ответ, просто отдаём как есть
             pass
 
     return task
 
+
+# ─── Чтение и approve ─────────────────────────────────────────────────────────
 
 @router.get("/{plan_id}")
 def get_plan_details(
@@ -88,11 +180,11 @@ def get_plan_details(
     if not plan:
         raise HTTPException(status_code=404, detail="План не найден")
 
+    # ТЗ 3.3: черновик не виден клиенту до утверждения тренером.
     if current_user.role == "client":
         if plan.client_id != current_user.id:
             raise HTTPException(status_code=403, detail="Не ваш план")
         if plan.status != "approved":
-
             raise HTTPException(status_code=404, detail="План ещё не утверждён")
 
     return {
@@ -107,6 +199,7 @@ def get_plan_details(
         "approved_at": plan.approved_at,
     }
 
+
 @router.put("/{plan_id}")
 def update_plan(
     plan_id: int,
@@ -114,19 +207,29 @@ def update_plan(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    """Полная замена plan_data (bulk). Для точечных правок — /days/.../exercises."""
     if current_user.role not in ["trainer", "admin"]:
         raise HTTPException(status_code=403, detail="Доступ запрещен")
 
     plan = db.query(WeeklyPlan).filter(WeeklyPlan.id == plan_id).first()
     if not plan:
         raise HTTPException(status_code=404, detail="План не найден")
-
     if plan.trainer_id != current_user.id:
         raise HTTPException(status_code=403, detail="Вы не являетесь тренером этого клиента")
+    if plan.status == "approved":
+        raise HTTPException(
+            status_code=400,
+            detail="Утверждённый план нельзя редактировать. Создайте новый.",
+        )
 
     plan.plan_data = plan_data
     plan.status = "edited"
-
+    plan_version_service.snapshot(
+        plan=plan,
+        changed_by_user_id=current_user.id,
+        change_source="edited",
+        db=db,
+    )
     db.commit()
     db.refresh(plan)
 
@@ -145,34 +248,30 @@ def approve_plan(
     plan = db.query(WeeklyPlan).filter(WeeklyPlan.id == plan_id).first()
     if not plan:
         raise HTTPException(status_code=404, detail="План не найден")
-
     if plan.trainer_id != current_user.id:
         raise HTTPException(status_code=403, detail="Вы не являетесь тренером этого клиента")
 
     plan.status = "approved"
-    plan.approved_at = datetime.now(timezone.utc)  # ← aware, как approved_data
+    plan.approved_at = datetime.now(timezone.utc)
+    plan_version_service.snapshot(
+        plan=plan,
+        changed_by_user_id=current_user.id,
+        change_source="approved",
+        db=db,
+    )
     db.commit()
 
-    # ЗАМЫКАЕМ FLYWHEEL: инкремент client:<id> весов
+    # Flywheel: не блокирует approve при падении
     try:
         on_plan_approved(plan_id, db)
-    except Exception as e:
-        # Flywheel не должен блокировать approve — логируем и продолжаем
-        # (тренер уже утвердил план, откатывать бессмысленно).
-        import logging
-        logging.getLogger(__name__).exception(
-            "approve_plan: on_plan_approved failed plan_id=%s", plan_id
-        )
+    except Exception:
+        logger.exception("approve_plan: on_plan_approved failed plan_id=%s", plan_id)
 
-    # DIFF для метрики качества
     diff_stats = None
     try:
         diff_stats = finalize_plan_audit(plan_id, db)
-    except Exception as e:
-        import logging
-        logging.getLogger(__name__).exception(
-            "approve_plan: finalize_plan_audit failed plan_id=%s", plan_id
-        )
+    except Exception:
+        logger.exception("approve_plan: finalize_plan_audit failed plan_id=%s", plan_id)
 
     return {
         "message": "План успешно утвержден. Персональные веса обновлены.",
@@ -188,29 +287,249 @@ def get_plan_audit_log(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Аудит-лог генерации плана (для анализа качества)."""
+    """Аудит-лог генерации плана: кто, когда, версия модели/промпта."""
     if current_user.role not in ["trainer", "admin"]:
         raise HTTPException(status_code=403, detail="Доступ запрещен")
 
-    logs = (
-        db.query(PlanGenerationLog)
+    rows = (
+        db.query(PlanGenerationLog, User)
+        .outerjoin(User, User.id == PlanGenerationLog.initiated_by_user_id)
         .filter(PlanGenerationLog.plan_id == plan_id)
         .order_by(PlanGenerationLog.created_at.desc())
         .all()
     )
-    if not logs:
+    if not rows:
         raise HTTPException(status_code=404, detail="Логи не найдены")
 
     return [
         {
             "id": log.id,
             "model_version": log.model_version,
-            "prompt_version": log.prompt_version,       # ← NEW (по ТЗ, раздел 4)
+            "prompt_version": log.prompt_version,
             "prompt_hash": log.prompt_hash,
+            "initiated_by_user_id": log.initiated_by_user_id,
+            "initiated_by_name": user.full_name if user else None,
             "retrieved_exercise_ids": log.retrieved_exercise_ids,
             "warnings": log.warnings,
             "diff_stats": log.diff_stats,
             "created_at": log.created_at.isoformat() if log.created_at else None,
         }
-        for log in logs
+        for log, user in rows
     ]
+
+
+# ─── Атомарное редактирование упражнений ─────────────────────────────────────
+
+def _edit_errors_to_http(e: Exception) -> HTTPException:
+    if isinstance(e, LookupError):
+        return HTTPException(status_code=404, detail=str(e))
+    if isinstance(e, PermissionError):
+        return HTTPException(status_code=403, detail=str(e))
+    if isinstance(e, ValueError):
+        return HTTPException(status_code=400, detail=str(e))
+    return HTTPException(
+        status_code=500, detail=f"{type(e).__name__}: {e}",
+    )
+
+
+@router.patch("/{plan_id}/days/{day_index}/exercises/{ex_index}")
+def update_exercise_endpoint(
+    plan_id: int,
+    day_index: int,
+    ex_index: int,
+    data: ExerciseUpdateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Изменить sets/reps/rest/intensity/weight/rationale одного упражнения."""
+    if current_user.role not in ["trainer", "admin"]:
+        raise HTTPException(status_code=403, detail="Доступ запрещен")
+    try:
+        return plan_edit_service.update_exercise(
+            plan_id, day_index, ex_index, data, current_user.id, db,
+        )
+    except Exception as e:
+        raise _edit_errors_to_http(e)
+
+
+@router.delete("/{plan_id}/days/{day_index}/exercises/{ex_index}")
+def delete_exercise_endpoint(
+    plan_id: int,
+    day_index: int,
+    ex_index: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Удалить упражнение из дня."""
+    if current_user.role not in ["trainer", "admin"]:
+        raise HTTPException(status_code=403, detail="Доступ запрещен")
+    try:
+        return plan_edit_service.delete_exercise(
+            plan_id, day_index, ex_index, current_user.id, db,
+        )
+    except Exception as e:
+        raise _edit_errors_to_http(e)
+
+
+@router.post("/{plan_id}/days/{day_index}/exercises/{ex_index}/replace")
+def replace_exercise_endpoint(
+    plan_id: int,
+    day_index: int,
+    ex_index: int,
+    data: ExerciseReplaceRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Заменить упражнение на другой variant из БД."""
+    if current_user.role not in ["trainer", "admin"]:
+        raise HTTPException(status_code=403, detail="Доступ запрещен")
+    try:
+        return plan_edit_service.replace_exercise(
+            plan_id, day_index, ex_index, data, current_user.id, db,
+        )
+    except Exception as e:
+        raise _edit_errors_to_http(e)
+
+
+@router.post("/{plan_id}/days/{day_index}/exercises")
+def add_exercise_endpoint(
+    plan_id: int,
+    day_index: int,
+    data: ExerciseAddRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Добавить упражнение в день."""
+    if current_user.role not in ["trainer", "admin"]:
+        raise HTTPException(status_code=403, detail="Доступ запрещен")
+    try:
+        return plan_edit_service.add_exercise(
+            plan_id, day_index, data, current_user.id, db,
+        )
+    except Exception as e:
+        raise _edit_errors_to_http(e)
+
+
+# ─── Комментарии ──────────────────────────────────────────────────────────────
+
+@router.post(
+    "/{plan_id}/comments",
+    response_model=PlanCommentResponse,
+    status_code=201,
+)
+def post_plan_comment(
+    plan_id: int,
+    data: PlanCommentCreate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Оставить комментарий к утверждённому плану (клиент или тренер)."""
+    try:
+        comment = create_comment(plan_id, current_user, data, db)
+    except LookupError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    return {
+        "id": comment.id,
+        "plan_id": comment.plan_id,
+        "exercise_variant_id": comment.exercise_variant_id,
+        "day_index": comment.day_index,
+        "author_role": comment.author_role,
+        "author_id": comment.author_id,
+        "author_name": current_user.full_name,
+        "comment_text": comment.comment_text,
+        "created_at": comment.created_at.isoformat() if comment.created_at else None,
+    }
+
+
+@router.get("/{plan_id}/comments", response_model=list[PlanCommentResponse])
+def list_plan_comments(
+    plan_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    try:
+        return get_plan_comments(plan_id, current_user, db)
+    except LookupError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+
+@router.get("/{plan_id}/versions", response_model=list[PlanVersionSummary])
+def list_plan_versions(
+    plan_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Список версий плана (без plan_data — для UI списка)."""
+    if current_user.role not in ["trainer", "admin"]:
+        raise HTTPException(status_code=403, detail="Доступ запрещен")
+
+    plan = db.query(WeeklyPlan).filter(WeeklyPlan.id == plan_id).first()
+    if not plan:
+        raise HTTPException(status_code=404, detail="План не найден")
+    if current_user.role == "trainer" and plan.trainer_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Вы не тренер этого клиента")
+
+    return plan_version_service.list_versions(plan_id, db)
+
+
+@router.get("/{plan_id}/versions/{version_id}", response_model=PlanVersionDetail)
+def get_plan_version(
+    plan_id: int,
+    version_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Детали версии с plan_data (для просмотра и diff)."""
+    if current_user.role not in ["trainer", "admin"]:
+        raise HTTPException(status_code=403, detail="Доступ запрещен")
+
+    plan = db.query(WeeklyPlan).filter(WeeklyPlan.id == plan_id).first()
+    if not plan:
+        raise HTTPException(status_code=404, detail="План не найден")
+    if current_user.role == "trainer" and plan.trainer_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Вы не тренер этого клиента")
+
+    try:
+        return plan_version_service.get_version_detail(plan_id, version_id, db)
+    except LookupError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+@router.post("/{plan_id}/revert/{version_id}", response_model=RevertResponse)
+def revert_plan_to_version(
+    plan_id: int,
+    version_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Откатить план к указанной версии.
+    Создаёт новую версию (change_source='reverted'), не удаляя последующие.
+    """
+    if current_user.role not in ["trainer", "admin"]:
+        raise HTTPException(status_code=403, detail="Доступ запрещен")
+
+    try:
+        plan, new_version = plan_version_service.revert_to(
+            plan_id, version_id, current_user.id, db,
+        )
+    except LookupError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    return {
+        "message": f"План откачен к версии v{version_id}. Создана версия v{new_version.version_number}.",
+        "plan_id": plan.id,
+        "new_version_id": new_version.id,
+        "new_version_number": new_version.version_number,
+        "reverted_to_version_number": new_version.version_number,
+    }
