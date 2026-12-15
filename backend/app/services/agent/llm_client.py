@@ -3,11 +3,14 @@
 
 Ключевые решения:
 - Structured output через format=<JSON Schema> (constrained decoding).
-  НЕ вклеиваем схему в промпт — иначе модель не ограничена, и валидность не гарантирована.
-- Retry с обратной связью по тексту ValidationError (до 2 попыток).
+  Схема НЕ вклеивается в промпт — модель ограничена на уровне декодера.
+- Retry с обратной связью по тексту ValidationError (до max_attempts).
 - Сетевые ретраи через tenacity (отдельно от валидационных).
 - Промпт НЕ мутируется (фикс messages[-1]["content"] += ...).
-- Разные options для extraction (короткий ответ) и plan (длинный).
+- Три набора options под разные задачи:
+    EXTRACTION_OPTIONS            — короткий ответ (ограничения из free_text)
+    EXERCISE_GENERATION_OPTIONS   — список упражнений (fallback для пустого focus)
+    PLAN_OPTIONS                  — длинный ответ (недельный план / одна тренировка)
 """
 import logging
 from typing import Type, TypeVar
@@ -16,9 +19,9 @@ from ollama import chat
 from pydantic import BaseModel, ValidationError
 from tenacity import (
     retry,
+    retry_if_exception_type,
     stop_after_attempt,
     wait_exponential,
-    retry_if_exception_type,
 )
 
 from app.core.config import settings
@@ -27,20 +30,37 @@ logger = logging.getLogger(__name__)
 
 T = TypeVar("T", bound=BaseModel)
 
-# Extraction: короткий ответ, минимум токенов
+
+# ─── Опции под разные типы задач ─────────────────────────────────────────────
+
+# Extraction: извлечение ограничений из free_text — короткий ответ
 EXTRACTION_OPTIONS = {
     "temperature": 0.1,
     "num_ctx": 2048,
     "num_predict": 256,
 }
 
-# Plan: длинный ответ, чуть выше temperature для разнообразия планов
-PLAN_OPTIONS = {
+# Exercise generation: 4–5 упражнений с ЖЁСТКИМИ лимитами в схеме
+# (maxItems=2 для muscles/equipment). ~150 токенов на упражнение × 5 ≈ 750.
+# num_ctx=6144: промпт ~600 + ответ до 3000 — влезает.
+# num_predict=3000 с запасом, но constrained decoding по maxItems сдержит.
+EXERCISE_GENERATION_OPTIONS = {
     "temperature": 0.3,
-    "num_ctx": settings.plan_num_ctx,       # 4096
-    "num_predict": settings.plan_num_predict,  # 1500
+    "num_ctx": 6144,
+    "num_predict": 3000,
 }
 
+# Plan: недельный план или одна тренировка — длинный ответ
+# Plan: недельный план или одна тренировка — длинный ответ.
+
+PLAN_OPTIONS = {
+    "temperature": 0.3,
+    "num_ctx": 6144,          # было 4096 — теперь с запасом
+    "num_predict": 2000,      # было 1500 — запас на длинный план
+}
+
+
+# ─── Подготовка схемы для Ollama ─────────────────────────────────────────────
 
 def _flatten_schema(schema: dict) -> dict:
     """
@@ -68,6 +88,8 @@ def _flatten_schema(schema: dict) -> dict:
     return _resolve(schema)
 
 
+# ─── Низкоуровневый вызов ────────────────────────────────────────────────────
+
 @retry(
     retry=retry_if_exception_type((ConnectionError, TimeoutError, OSError)),
     stop=stop_after_attempt(3),
@@ -90,6 +112,8 @@ def _ollama_call(model: str, prompt: str, schema: dict | None, options: dict) ->
     return response["message"]["content"]
 
 
+# ─── Публичная точка вызова ─────────────────────────────────────────────────
+
 def structured_chat(
     prompt: str,
     model_cls: Type[T],
@@ -101,10 +125,12 @@ def structured_chat(
     Вызов LLM с constrained decoding по JSON Schema класса model_cls.
     Возвращает валидированный Pydantic-объект.
 
-    ВНИМАНИЕ: это НЕ тот structured_chat, что был раньше.
-    Старая версия принимала (model, messages, response_format) и возвращала dict.
-    Новая — принимает (prompt, model_cls, ...) и возвращает model_cls instance.
-    Все call-sites нужно обновить (см. plan_service.py ниже).
+    ВНИМАНИЕ: сигнатура (prompt, model_cls, ...) — НЕ старая (model, messages, response_format).
+    Все call-sites должны передавать prompt строкой и model_cls типом.
+
+    Двухуровневые ретраи:
+      - tenacity внутри _ollama_call (3 попытки, только сетевые ошибки);
+      - цикл здесь (max_attempts, только ValidationError с фидбеком).
     """
     target_model = model or settings.main_model
     opts = options or PLAN_OPTIONS

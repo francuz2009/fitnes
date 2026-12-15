@@ -19,11 +19,15 @@ from app.services.agent.llm_client import PLAN_OPTIONS, structured_chat
 from app.services.agent.prompts import PROMPT_VERSION, build_plan_prompt
 from app.services.comment_service import get_recent_client_comments_for_prompt
 from app.services.performance_service import get_last_performances_batch
+from app.services.plan_version_service import snapshot as snapshot_version
 from app.services.retrieval import get_best_exercises_for_client
 from app.services.rule_engine import run_rule_engine
-from app.services.workout_builder_service import generate_single_workout
-
-from app.services.plan_version_service import snapshot as snapshot_version
+from app.services.workout_builder_service import (
+    _deduplicate,           # ← NEW
+    _has_duplicates,        # ← NEW
+    _sanitize_reps,         # ← NEW
+    generate_single_workout,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -101,6 +105,53 @@ def _single_to_weekly(single: SingleWorkoutDraft, focus: str) -> WeeklyPlanDraft
         warnings=list(single.warnings or []),
     )
 
+def _sanitize_exercise_name(name: str) -> str:
+    if not name:
+        return name
+    cleaned = _NAME_ID_RE.sub("", name).strip()
+    return cleaned or name
+
+def _sanitize_weekly_draft(draft: WeeklyPlanDraft) -> None:
+    """Санитизация черновика: reps, дубли, (ID X) в названиях."""
+    for day in draft.days:
+        for ex in day.exercises:
+            # 1. (ID X) в названии
+            cleaned_name = _sanitize_exercise_name(ex.exercise_name)
+            if cleaned_name != ex.exercise_name:
+                logger.info(
+                    "sanitize_name: '%s' → '%s'", ex.exercise_name, cleaned_name,
+                )
+                ex.exercise_name = cleaned_name
+
+            # 2. reps: math.floor → 8-12
+            cleaned_reps = _sanitize_reps(ex.reps)
+            if cleaned_reps != ex.reps:
+                logger.info(
+                    "sanitize_reps: '%s' → '%s' (ex='%s', day=%s)",
+                    ex.reps, cleaned_reps, ex.exercise_name, day.day_of_week,
+                )
+                ex.reps = cleaned_reps
+
+        # 3. дедупликация внутри дня
+        if _has_duplicates(day.exercises):
+            before = len(day.exercises)
+            day.exercises = _deduplicate(day.exercises)
+            logger.warning(
+                "plan_service: day_of_week=%s дедуплицирован %d → %d",
+                day.day_of_week, before, len(day.exercises),
+            )
+
+
+def _check_duplicate_rationales(draft: WeeklyPlanDraft) -> list[str]:
+    """Если rationale повторяются — предупреждение тренеру."""
+    rationales = [ex.rationale for day in draft.days for ex in day.exercises]
+    if len(rationales) != len(set(rationales)):
+        return [
+            "⚠️ В плане есть одинаковые обоснования (rationale). "
+            "Проверьте, что каждое упражнение объяснено отдельно."
+        ]
+    return []
+
 
 # ─── Генерация недельного плана ───────────────────────────────────────────────
 
@@ -177,9 +228,13 @@ def generate_plan_task(
             max_attempts=2,
         )
 
+        # 4.5. Санитизация reps + дедупликация внутри дней
+        _sanitize_weekly_draft(draft)
+
         # 5. Rule Engine
         _patch_task(task_id, progress="Проверка Rule Engine...")
         warnings = run_rule_engine(draft, client, db)
+        warnings.extend(_check_duplicate_rationales(draft))
         draft.warnings = warnings
         logger.info(
             "plan_task: task_id=%s client_id=%s warnings=%d",
@@ -397,8 +452,12 @@ def generate_month_plan_task(
                 max_attempts=2,
             )
 
+            # 4.5. Санитизация reps + дедупликация
+            _sanitize_weekly_draft(draft)
+
             # 5. Rule Engine
             warnings = run_rule_engine(draft, client, db)
+            warnings.extend(_check_duplicate_rationales(draft))
             draft.warnings = warnings
 
             # 6. Сохранение (week_start_date + offset*7)

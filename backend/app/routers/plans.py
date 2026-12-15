@@ -1,4 +1,3 @@
-
 import logging
 import uuid
 from datetime import datetime, timezone
@@ -21,9 +20,10 @@ from app.schemas.plans import (
     PlanVersionSummary,
     RevertResponse,
 )
-from app.services import plan_edit_service,plan_version_service
+from app.services import plan_edit_service, plan_version_service
 from app.services.audit_service import finalize_plan_audit
 from app.services.comment_service import create_comment, get_plan_comments
+from app.services.exercise_enricher import enrich_catalog_on_approve   # ← NEW
 from app.services.plan_service import (
     TASK_TTL_MINUTES,
     cleanup_old_tasks,
@@ -267,6 +267,16 @@ def approve_plan(
     except Exception:
         logger.exception("approve_plan: on_plan_approved failed plan_id=%s", plan_id)
 
+    # ОБОГАЩЕНИЕ КАТАЛОГА: AI-упражнения → trainer_approved
+    # (тренер утвердил план — упражнения прошли человеческую валидацию)
+    enrich_stats = {"promoted": 0, "created": 0, "already_manual": 0}
+    try:
+        enrich_stats = enrich_catalog_on_approve(plan_id, db)
+        db.commit()
+    except Exception:
+        logger.exception("approve_plan: enrich_catalog failed plan_id=%s", plan_id)
+        db.rollback()
+
     diff_stats = None
     try:
         diff_stats = finalize_plan_audit(plan_id, db)
@@ -274,10 +284,11 @@ def approve_plan(
         logger.exception("approve_plan: finalize_plan_audit failed plan_id=%s", plan_id)
 
     return {
-        "message": "План успешно утвержден. Персональные веса обновлены.",
+        "message": "План успешно утвержден. Персональные веса и каталог обновлены.",
         "plan_id": plan.id,
         "status": plan.status,
         "diff_stats": diff_stats,
+        "enrich_stats": enrich_stats,   # ← NEW: {promoted, created, already_manual}
     }
 
 
@@ -399,7 +410,10 @@ def add_exercise_endpoint(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Добавить упражнение в день."""
+    """
+    Добавить упражнение в день.
+    Либо exercise_variant_id (из БД), либо new_exercise (создать и добавить).
+    """
     if current_user.role not in ["trainer", "admin"]:
         raise HTTPException(status_code=403, detail="Доступ запрещен")
     try:
@@ -458,6 +472,9 @@ def list_plan_comments(
         raise HTTPException(status_code=404, detail=str(e))
     except PermissionError as e:
         raise HTTPException(status_code=403, detail=str(e))
+
+
+# ─── История версий (ТЗ 3.4) ──────────────────────────────────────────────────
 
 @router.get("/{plan_id}/versions", response_model=list[PlanVersionSummary])
 def list_plan_versions(

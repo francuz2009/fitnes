@@ -3,6 +3,7 @@ from typing import List, Literal, Optional
 
 from pydantic import BaseModel, Field, model_validator
 
+
 # --- Legacy / Простые планы ---
 class WorkoutItem(BaseModel):
     exercise_id: int
@@ -52,11 +53,11 @@ class WorkoutTemplateResponse(BaseModel):
 class PlannedExercise(BaseModel):
     exercise_variant_id: int
     exercise_name: str
-    sets: int | None = None
-    reps: str | None = None
-    rest_sec: int | None = None
-    intensity_note: str | None = None
-    rationale: str
+    sets: int = Field(ge=1, le=20)
+    reps: str = Field(min_length=1, max_length=50)
+    rest_sec: int = Field(ge=0, le=600)
+    intensity_note: str = Field(min_length=1, max_length=200)
+    rationale: str = Field(min_length=5, max_length=500)
     weight_kg: float | None = None
 
 
@@ -88,11 +89,11 @@ class SingleWorkoutRequest(BaseModel):
 class SingleWorkoutExercise(BaseModel):
     exercise_variant_id: int
     exercise_name: str
-    sets: int
-    reps: str
-    rest_sec: int
-    intensity_note: str
-    rationale: str
+    sets: int = Field(ge=1, le=20)
+    reps: str = Field(min_length=1, max_length=50)
+    rest_sec: int = Field(ge=0, le=600)
+    intensity_note: str = Field(min_length=1, max_length=200)
+    rationale: str = Field(min_length=5, max_length=500)
     weight_kg: float | None = None
 
 
@@ -203,16 +204,37 @@ class ExerciseReplaceRequest(BaseModel):
     reason: str | None = Field(default=None, max_length=500)
 
 
+class NewExercisePayload(BaseModel):
+    """Создать новое упражнение и сразу добавить в план."""
+    name: str = Field(min_length=2, max_length=200)
+    primary_muscles: list[str] = Field(min_length=1, max_length=3)
+    equipment: list[str] = Field(default_factory=list)
+    difficulty: str = Field(default="intermediate")
+    movement_pattern: str | None = None
+
+
 class ExerciseAddRequest(BaseModel):
-    """Добавление упражнения в день."""
-    exercise_variant_id: int
+    """Либо exercise_variant_id (из БД), либо new_exercise (создать)."""
+    exercise_variant_id: int | None = None
+    new_exercise: NewExercisePayload | None = None
+
     sets: int = Field(default=3, ge=1, le=20)
     reps: str = Field(default="10-12", max_length=50)
-    rest_sec: int | None = Field(default=None, ge=0, le=600)
+    rest_sec: int | None = Field(default=60, ge=0, le=600)
     intensity_note: str | None = None
     weight_kg: float | None = Field(default=None, ge=0, le=500)
     rationale: str = ""
 
+    @model_validator(mode="after")
+    def _exactly_one(self) -> "ExerciseAddRequest":
+        if (self.exercise_variant_id is None) == (self.new_exercise is None):
+            raise ValueError(
+                "Нужно указать РОВНО ОДНО: exercise_variant_id ИЛИ new_exercise"
+            )
+        return self
+
+
+# --- История версий (ТЗ 3.4) ---
 class PlanVersionSummary(BaseModel):
     id: int
     plan_id: int
