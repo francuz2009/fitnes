@@ -5,7 +5,7 @@
   - update_exercise:  sets/reps/rest/intensity/weight/rationale
   - delete_exercise:  удалить упражнение из дня
   - replace_exercise: заменить на другой variant из БД
-  - add_exercise:     добавить упражнение в день
+  - add_exercise:     добавить упражнение в день (из БД или создать новое)
 
 Все операции:
   - работают ТОЛЬКО для status in ("draft_ai", "edited");
@@ -16,6 +16,7 @@
 Approved-план нельзя редактировать — создаётся новый (ТЗ 3.4).
 """
 import logging
+import re
 
 from sqlalchemy.orm import Session
 
@@ -29,6 +30,17 @@ from app.schemas.plans import (
 logger = logging.getLogger(__name__)
 
 EDITABLE_STATUSES = ("draft_ai", "edited")
+
+# «(ID 4)» в конце названия — LLM иногда добавляет
+_NAME_ID_RE = re.compile(r"\s*\(ID\s*\d+\)\s*$", re.IGNORECASE)
+
+
+def _sanitize_exercise_name(name: str) -> str:
+    """Убирает '(ID X)' из названия упражнения."""
+    if not name:
+        return name
+    cleaned = _NAME_ID_RE.sub("", name).strip()
+    return cleaned or name
 
 
 def _load_plan_for_edit(
@@ -143,7 +155,7 @@ def replace_exercise(
 
     old_variant_id = ex.get("exercise_variant_id")
     ex["exercise_variant_id"] = new_ex.id
-    ex["exercise_name"] = new_ex.name
+    ex["exercise_name"] = _sanitize_exercise_name(new_ex.name)
     if data.reason:
         ex["rationale"] = data.reason
 
@@ -168,16 +180,48 @@ def add_exercise(
     plan = _load_plan_for_edit(plan_id, trainer_id, db)
     day = _get_day(plan, day_index)
 
-    new_ex = _fetch_exercise_or_404(data.exercise_variant_id, db)
+    if data.new_exercise is not None:
+        ne = data.new_exercise
+        name_clean = _sanitize_exercise_name(ne.name.strip())
+        existing = (
+            db.query(Exercise)
+            .filter(Exercise.name.ilike(name_clean))
+            .first()
+        )
+        if existing:
+            ex_obj = existing
+        else:
+            ex_obj = Exercise(
+                name=name_clean[:200],
+                description="Создано тренером",
+                primary_muscles=[m.lower()[:30] for m in ne.primary_muscles],
+                equipment=[e.lower()[:30] for e in ne.equipment],
+                difficulty_level=ne.difficulty,
+                movement_pattern=ne.movement_pattern,
+                contraindications=[],
+                is_canonical=True,
+                variant_context={
+                    "source": "trainer_approved",
+                    "created_from_plan_id": plan_id,
+                    "created_by_trainer_id": trainer_id,
+                },
+            )
+            db.add(ex_obj)
+            db.flush()
+            logger.info(
+                "add_exercise: created new exercise id=%s name='%s' (plan_id=%s)",
+                ex_obj.id, ex_obj.name, plan_id,
+            )
+    else:
+        ex_obj = _fetch_exercise_or_404(data.exercise_variant_id, db)
 
-    # Защита от дубля в том же дне (rule engine это тоже ловит, но лучше сразу)
     existing_ids = {e.get("exercise_variant_id") for e in day.get("exercises", [])}
-    if new_ex.id in existing_ids:
-        raise ValueError(f"variant_id={new_ex.id} уже есть в этом дне")
+    if ex_obj.id in existing_ids:
+        raise ValueError(f"variant_id={ex_obj.id} уже есть в этом дне")
 
     day["exercises"].append({
-        "exercise_variant_id": new_ex.id,
-        "exercise_name": new_ex.name,
+        "exercise_variant_id": ex_obj.id,
+        "exercise_name": _sanitize_exercise_name(ex_obj.name),
         "sets": data.sets,
         "reps": data.reps,
         "rest_sec": data.rest_sec,
@@ -191,7 +235,7 @@ def add_exercise(
     db.refresh(plan)
 
     logger.info(
-        "plan_edit: add plan_id=%s day=%s variant_id=%s",
-        plan_id, day_index, new_ex.id,
+        "plan_edit: add plan_id=%s day=%s variant_id=%s (new=%s)",
+        plan_id, day_index, ex_obj.id, data.new_exercise is not None,
     )
     return plan.plan_data

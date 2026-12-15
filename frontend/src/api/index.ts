@@ -1,24 +1,39 @@
 export * from './types'
 
 export { login, register, logout, getCurrentUser } from './auth'
+export { default as api } from './client'
+
 export {
-  getPlansForClient,
-  getPlanDetails,
-  approvePlan,
+  generatePlan,
   triggerPlanGeneration,
   checkTaskStatus,
+  getPlansForClient,
+  getPlanDetails,
   updatePlan,
+  approvePlan,
+  updateExercise,
+  deleteExercise,
+  replaceExercise,
+  addExercise,
+  getPlanComments,
+  postPlanComment,
+  getPlanVersions,
+  getPlanVersion,
+  revertPlanToVersion,
+  getPlanAuditLog,
 } from './plans'
+
 export {
   getExercises,
   createExercise,
-  createTemplate,
-  getTemplates,
-  generateWorkout,
   getTrainerClients,
   getTrainers,
-  assignWorkout,
   getAllClients,
   reassignClient,
   deleteClient,
+  getExerciseMedia,
+  createExerciseMedia,
+  updateExerciseMedia,
+  deleteExerciseMedia,
+  setPrimaryExerciseMedia,
 } from './resources'

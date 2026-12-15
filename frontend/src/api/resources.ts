@@ -6,6 +6,9 @@ import type {
   UserProfile,
   WorkoutPlan,
   Client,
+  ExerciseMedia,
+  ExerciseMediaCreate,
+  ExerciseMediaUpdate,
 } from './types'
 
 export async function getExercises(): Promise<Exercise[]> {
@@ -85,5 +88,57 @@ export async function reassignClient(clientId: number, newTrainerId: number) {
 
 export async function deleteClient(clientId: number) {
   const { data } = await api.delete(`/api/admin/clients/${clientId}`)
+  return data
+}
+
+export async function getExerciseMedia(
+  exerciseId: number
+): Promise<ExerciseMedia[]> {
+  const { data } = await api.get<ExerciseMedia[]>(
+    `/api/exercises/${exerciseId}/media`
+  )
+  return data
+}
+
+export async function createExerciseMedia(
+  exerciseId: number,
+  payload: ExerciseMediaCreate
+): Promise<ExerciseMedia> {
+  const { data } = await api.post<ExerciseMedia>(
+    `/api/exercises/${exerciseId}/media`,
+    payload
+  )
+  return data
+}
+
+export async function updateExerciseMedia(
+  exerciseId: number,
+  mediaId: number,
+  payload: ExerciseMediaUpdate
+): Promise<ExerciseMedia> {
+  const { data } = await api.put<ExerciseMedia>(
+    `/api/exercises/${exerciseId}/media/${mediaId}`,
+    payload
+  )
+  return data
+}
+
+export async function deleteExerciseMedia(
+  exerciseId: number,
+  mediaId: number
+): Promise<{ deleted: boolean }> {
+  const { data } = await api.delete(
+    `/api/exercises/${exerciseId}/media/${mediaId}`
+  )
+  return data
+}
+
+export async function setPrimaryExerciseMedia(
+  exerciseId: number,
+  mediaId: number
+): Promise<ExerciseMedia> {
+  const { data } = await api.post<ExerciseMedia>(
+    `/api/exercises/${exerciseId}/media/${mediaId}/primary`
+  )
   return data
 }
