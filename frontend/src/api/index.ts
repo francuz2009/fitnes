@@ -8,6 +8,7 @@ export {
   triggerPlanGeneration,
   checkTaskStatus,
   getPlansForClient,
+  getMyPlans,
   getPlanDetails,
   updatePlan,
   approvePlan,
@@ -25,7 +26,9 @@ export {
 
 export {
   getExercises,
+  getExercise,
   createExercise,
+  updateExerciseCard,
   getTrainerClients,
   getTrainers,
   getAllClients,

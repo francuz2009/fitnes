@@ -14,6 +14,18 @@ from app.services.performance_service import save_performance
 router = APIRouter(prefix="/api/workouts", tags=["Workouts"])
 
 
+def _authorize_client(client_id: int, current_user: User, db: Session):
+    """Тренер/админ может работать только со своими клиентами."""
+    client = db.query(User).filter(User.id == client_id).first()
+    if not client:
+        raise HTTPException(status_code=404, detail="Клиент не найден")
+    if current_user.role == "trainer" and client.trainer_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Клиент не привязан к вам")
+    if client.role != "client":
+        raise HTTPException(status_code=400, detail="Пользователь не является клиентом")
+    return client
+
+
 class PerformanceData(BaseModel):
     exercise_variant_id: int
     weight_kg: Optional[float] = None
@@ -31,6 +43,8 @@ def generate_single_workout_endpoint(
 ):
     if current_user.role not in ["trainer", "admin"]:
         raise HTTPException(status_code=403, detail="Только тренер может генерировать тренировки")
+
+    _authorize_client(client_id, current_user, db)
 
     try:
         # generate_single_workout теперь возвращает (draft, metadata)
@@ -65,6 +79,8 @@ def approve_session(
     """
     if current_user.role not in ["trainer", "admin"]:
         raise HTTPException(status_code=403, detail="Только тренер может утверждать тренировки")
+
+    _authorize_client(client_id, current_user, db)
 
     try:
         saved = 0

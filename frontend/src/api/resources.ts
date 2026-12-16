@@ -11,8 +11,56 @@ import type {
   ExerciseMediaUpdate,
 } from './types'
 
-export async function getExercises(): Promise<Exercise[]> {
-  const { data } = await api.get('/api/exercises')
+export interface GetExercisesOptions {
+  /** Поиск по названию или паттерну движения */
+  q?: string
+  limit?: number
+  offset?: number
+}
+
+/**
+ * Упражнения каталога.
+ *
+ * Без параметров бэкенд отдаёт весь каталог (обратная совместимость).
+ * Для UI библиотеки передавайте limit/offset: вместо ~1 МБ JSON
+ * и 900+ карточек в DOM загружается одна страница.
+ */
+export async function getExercises(
+  options: GetExercisesOptions = {}
+): Promise<Exercise[]> {
+  const { data } = await api.get<Exercise[]>('/api/exercises', {
+    params: {
+      limit: options.limit,
+      offset: options.offset,
+      q: options.q?.trim() || undefined,
+    },
+  })
+  return data
+}
+
+export interface ExerciseWritePayload {
+  name: string
+  primary_muscles: string[]
+  equipment: string[]
+  description: string | null
+  movement_pattern: string | null
+  difficulty_level: string | null
+  contraindications: string[]
+  variant_context: Record<string, unknown>
+  is_canonical: boolean
+  canonical_exercise_id: number | null
+}
+
+export async function getExercise(exerciseId: number): Promise<Exercise> {
+  const { data } = await api.get<Exercise>(`/api/exercises/${exerciseId}`)
+  return data
+}
+
+export async function updateExerciseCard(
+  exerciseId: number,
+  payload: ExerciseWritePayload
+): Promise<Exercise> {
+  const { data } = await api.put<Exercise>(`/api/exercises/${exerciseId}`, payload)
   return data
 }
 

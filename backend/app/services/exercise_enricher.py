@@ -48,9 +48,17 @@ def enrich_catalog_on_approve(plan_id: int, db: Session) -> dict:
 
     stats = {"promoted": 0, "created": 0, "already_manual": 0}
 
-    for ex_data in _extract_variants(plan.plan_data):
+    variants = _extract_variants(plan.plan_data)
+    variant_ids = [ex.get("exercise_variant_id") for ex in variants if ex.get("exercise_variant_id")]
+    # Один SELECT на все упражнения плана вместо N+1.
+    exercises_by_id: dict[int, Exercise] = {}
+    if variant_ids:
+        rows = db.query(Exercise).filter(Exercise.id.in_(variant_ids)).all()
+        exercises_by_id = {row.id: row for row in rows}
+
+    for ex_data in variants:
         vid = ex_data.get("exercise_variant_id")
-        ex_obj = db.query(Exercise).filter(Exercise.id == vid).first()
+        ex_obj = exercises_by_id.get(vid)
 
         if not ex_obj:
             logger.warning(

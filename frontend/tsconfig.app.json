@@ -1,6 +1,8 @@
 {
   "compilerOptions": {
-    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.app.tsbuildinfo",
+    /* Кэш инкрементальной сборки — в .cache/, а не в node_modules:
+       node_modules может быть read-only (CI, Windows-права) и тогда build падает. */
+    "tsBuildInfoFile": "./.cache/tsconfig.app.tsbuildinfo",
     "target": "es2023",
     "lib": ["ES2023", "DOM"],
     "module": "esnext",

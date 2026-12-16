@@ -138,7 +138,10 @@ def trigger_plan_generation(
 
 
 @router.get("/tasks/{task_id}")
-def check_generation_status(task_id: str):
+def check_generation_status(
+    task_id: str,
+    current_user: User = Depends(get_current_user),
+):
     """Статус фоновой задачи. Помечает старые задачи как failed (TTL)."""
     cleanup_old_tasks()
 
@@ -148,6 +151,11 @@ def check_generation_status(task_id: str):
             status_code=404,
             detail="Задача не найдена или истек срок ожидания",
         )
+
+    # Статус генерации содержит данные клиента — не отдаём его чужим пользователям.
+    owner_id = task.get("owner_id")
+    if owner_id is not None and owner_id != current_user.id and current_user.role != "admin":
+        raise HTTPException(status_code=403, detail="Доступ запрещен")
 
     created_at_str = task.get("created_at")
     if created_at_str:
@@ -170,15 +178,56 @@ def check_generation_status(task_id: str):
 
 # ─── Чтение и approve ─────────────────────────────────────────────────────────
 
+def _get_plan_or_404(plan_id: int, db: Session) -> WeeklyPlan:
+    plan = db.query(WeeklyPlan).filter(WeeklyPlan.id == plan_id).first()
+    if not plan:
+        raise HTTPException(status_code=404, detail="План не найден")
+    return plan
+
+
+@router.get("/my")
+def get_my_plans(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Утверждённые планы текущего клиента.
+
+    Раньше ClientDashboard ходил в /api/trainer/clients/{id}/plans и получал 403
+    (эндпоинт только для тренера), из-за чего список планов у клиента всегда был пуст.
+    """
+    if current_user.role != "client":
+        raise HTTPException(status_code=403, detail="Доступно только клиентам")
+
+    plans = (
+        db.query(WeeklyPlan)
+        .filter(
+            WeeklyPlan.client_id == current_user.id,
+            WeeklyPlan.status == "approved",
+        )
+        .order_by(WeeklyPlan.week_start_date.desc(), WeeklyPlan.id.desc())
+        .all()
+    )
+    return [
+        {
+            "id": p.id,
+            "week_start_date": p.week_start_date.isoformat() if p.week_start_date else None,
+            "status": p.status,
+            "ai_model_version": p.ai_model_version,
+            "created_at": p.created_at.isoformat() if p.created_at else None,
+            "approved_at": p.approved_at.isoformat() if p.approved_at else None,
+        }
+        for p in plans
+    ]
+
+
 @router.get("/{plan_id}")
 def get_plan_details(
     plan_id: int,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    plan = db.query(WeeklyPlan).filter(WeeklyPlan.id == plan_id).first()
-    if not plan:
-        raise HTTPException(status_code=404, detail="План не найден")
+    plan = _get_plan_or_404(plan_id, db)
 
     # ТЗ 3.3: черновик не виден клиенту до утверждения тренером.
     if current_user.role == "client":
@@ -186,6 +235,9 @@ def get_plan_details(
             raise HTTPException(status_code=403, detail="Не ваш план")
         if plan.status != "approved":
             raise HTTPException(status_code=404, detail="План ещё не утверждён")
+    elif current_user.role == "trainer" and plan.trainer_id != current_user.id:
+        # Раньше любой тренер мог прочитать любой план по id (IDOR).
+        raise HTTPException(status_code=403, detail="План не принадлежит вам")
 
     return {
         "id": plan.id,
@@ -245,11 +297,12 @@ def approve_plan(
     if current_user.role not in ["trainer", "admin"]:
         raise HTTPException(status_code=403, detail="Доступ запрещен")
 
-    plan = db.query(WeeklyPlan).filter(WeeklyPlan.id == plan_id).first()
-    if not plan:
-        raise HTTPException(status_code=404, detail="План не найден")
+    plan = _get_plan_or_404(plan_id, db)
     if plan.trainer_id != current_user.id:
         raise HTTPException(status_code=403, detail="Вы не являетесь тренером этого клиента")
+    # Повторный approve запускал flywheel-обновление весов ещё раз.
+    if plan.status == "approved":
+        raise HTTPException(status_code=409, detail="План уже утверждён")
 
     plan.status = "approved"
     plan.approved_at = datetime.now(timezone.utc)
@@ -301,6 +354,10 @@ def get_plan_audit_log(
     """Аудит-лог генерации плана: кто, когда, версия модели/промпта."""
     if current_user.role not in ["trainer", "admin"]:
         raise HTTPException(status_code=403, detail="Доступ запрещен")
+
+    plan = _get_plan_or_404(plan_id, db)
+    if current_user.role == "trainer" and plan.trainer_id != current_user.id:
+        raise HTTPException(status_code=403, detail="План не принадлежит вам")
 
     rows = (
         db.query(PlanGenerationLog, User)

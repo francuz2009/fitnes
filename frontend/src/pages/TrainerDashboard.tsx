@@ -1,342 +1,662 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
+  checkTaskStatus,
+  generatePlan,
+  getPlansForClient,
+  getTrainerClients,
+  getExercises,
   logout,
   getCurrentUser,
-  getExercises,
-  getTrainerClients,
-  getPlansForClient,
-  generatePlan,
-  checkTaskStatus,
 } from '../api'
-import type { Client, Exercise, PlanSummary, PlanPeriod } from '../api'
-import { GeneratePlanModal } from '../components/GeneratePlanModal'
-import { ToastStack, useToast } from '../components/Toast'
+import type { Client, Exercise, PlanPeriod, PlanSummary } from '../api'
+import { AppShell, EmptyState, Modal, Spinner } from '../components/AppShell'
+import { ToastStack } from '../components/Toast'
+import { useToast } from '../components/useToast'
+import {
+  IconCalendar,
+  IconChevronRight,
+  IconClipboard,
+  IconDumbbell,
+  IconPencil,
+  IconPlus,
+  IconSearch,
+  IconSparkles,
+  IconTrending,
+  IconUsers,
+} from '../components/icons'
+import { formatDate, statusMeta } from '../lib/plan'
+import { levelLabel, muscleLabel } from '../lib/content'
+
+const EXERCISES_PAGE_SIZE = 60
 
 export default function TrainerDashboard() {
   const navigate = useNavigate()
   const [user] = useState(() => getCurrentUser())
-  const toast = useToast()
+  const [toasts, toast] = useToast()
 
-  const [activeTab, setActiveTab] = useState<'clients' | 'exercises'>('clients')
-  const [exercises, setExercises] = useState<Exercise[]>([])
+  const [tab, setTab] = useState<'clients' | 'exercises'>('clients')
   const [clients, setClients] = useState<Client[]>([])
   const [isLoading, setIsLoading] = useState(true)
+  const [search, setSearch] = useState('')
 
-  const [plansClientId, setPlansClientId] = useState<number | null>(null)
+  const [expandedClient, setExpandedClient] = useState<number | null>(null)
   const [plans, setPlans] = useState<PlanSummary[]>([])
   const [plansLoading, setPlansLoading] = useState(false)
 
-  const [generatingClientId, setGeneratingClientId] = useState<number | null>(
-    null
-  )
-  const [modalClient, setModalClient] = useState<Client | null>(null)
+  const [generateFor, setGenerateFor] = useState<Client | null>(null)
+  const [generatingClientId, setGeneratingClientId] = useState<number | null>(null)
+
+  const [exercises, setExercises] = useState<Exercise[]>([])
+  const [exercisesLoading, setExercisesLoading] = useState(false)
+  const [exercisesError, setExercisesError] = useState(false)
+  const [exerciseQuery, setExerciseQuery] = useState('')
+  const [hasMoreExercises, setHasMoreExercises] = useState(false)
+
+  const handleLogout = () => {
+    logout()
+    navigate('/', { replace: true })
+  }
 
   useEffect(() => {
     if (!user) {
-      navigate('/')
+      navigate('/', { replace: true })
       return
     }
-    const fetch = async () => {
-      setIsLoading(true)
-      try {
-        const [ex, cl] = await Promise.all([
-          getExercises(),
-          getTrainerClients(),
-        ])
-        setExercises(ex)
-        setClients(cl)
-      } catch (err) {
-        console.error(err)
-        toast.error('Не удалось загрузить данные')
-      } finally {
-        setIsLoading(false)
-      }
+    let cancelled = false
+    getTrainerClients()
+      .then((list) => {
+        if (!cancelled) setClients(list)
+      })
+      .catch(() => toast.error('Не удалось загрузить клиентов'))
+      .finally(() => {
+        if (!cancelled) setIsLoading(false)
+      })
+    return () => {
+      cancelled = true
     }
-    fetch()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [user, navigate, toast])
 
-  const handleViewPlans = async (clientId: number) => {
-    setPlansClientId(clientId)
+  useEffect(() => {
+    if (tab !== 'exercises' || exercises.length > 0) return
+    let cancelled = false
+    // Состояние загрузки ставится в отложенной задаче: синхронный setState
+    // в эффекте вызывает лишний каскадный рендер.
+    const task = window.setTimeout(() => {
+      if (cancelled) return
+      setExercisesLoading(true)
+      getExercises({ limit: EXERCISES_PAGE_SIZE })
+        .then((page) => {
+          if (cancelled) return
+          setExercises(page)
+          setHasMoreExercises(page.length === EXERCISES_PAGE_SIZE)
+        })
+        .catch(() => {
+          if (!cancelled) setExercisesError(true)
+        })
+        .finally(() => {
+          if (!cancelled) setExercisesLoading(false)
+        })
+    }, 0)
+    return () => {
+      cancelled = true
+      window.clearTimeout(task)
+    }
+  }, [tab, exercises.length])
+
+  const filteredClients = useMemo(() => {
+    const query = search.trim().toLowerCase()
+    if (!query) return clients
+    return clients.filter(
+      (client) =>
+        client.full_name.toLowerCase().includes(query) || client.email.toLowerCase().includes(query)
+    )
+  }, [clients, search])
+
+  const visibleExercises = useMemo(() => {
+    const query = exerciseQuery.trim().toLowerCase()
+    if (!query) return exercises
+    return exercises.filter(
+      (exercise) =>
+        exercise.name.toLowerCase().includes(query) ||
+        exercise.primary_muscles.some((muscle) => muscle.toLowerCase().includes(query))
+    )
+  }, [exercises, exerciseQuery])
+
+  const activeClients = clients.filter((client) => client.weekly_sessions).length
+
+  const openPlans = async (clientId: number) => {
+    if (expandedClient === clientId) {
+      setExpandedClient(null)
+      return
+    }
+    setExpandedClient(clientId)
     setPlansLoading(true)
     try {
       setPlans(await getPlansForClient(clientId))
-    } catch (err) {
-      console.error(err)
+    } catch {
       toast.error('Не удалось загрузить планы')
     } finally {
       setPlansLoading(false)
     }
   }
 
-  const handleGenerateSubmit = async (payload: {
+  const startGeneration = async (payload: {
     period: PlanPeriod
     focus?: string
     exercise_count?: number
     duration_minutes?: number
     weekly_sessions?: number
   }) => {
-    if (!modalClient) return
-    const client = modalClient
+    if (!generateFor) return
+    const client = generateFor
+    setGenerateFor(null)
     setGeneratingClientId(client.id)
-    setModalClient(null)
-
     try {
-      const { task_id } = await generatePlan({
-        client_id: client.id,
-        ...payload,
-      })
+      const { task_id } = await generatePlan({ client_id: client.id, ...payload })
       toast.info(
         payload.period === 'month'
-          ? 'Месячный план генерируется (3–5 мин). Следите за статусом.'
-          : 'Генерация запущена. Ожидайте 30–60 сек.'
+          ? 'Месячный план (4 недели) готовится: следите за прогрессом.'
+          : 'Генерация запущена. Это займёт до минуты.'
       )
-
-      let attempts = 0
       const maxAttempts = payload.period === 'month' ? 200 : 60
-
-      const interval = setInterval(async () => {
-        attempts++
+      let attempts = 0
+      const timer = window.setInterval(async () => {
+        attempts += 1
         try {
           const status = await checkTaskStatus(task_id)
           if (status.status === 'completed') {
-            clearInterval(interval)
+            window.clearInterval(timer)
             setGeneratingClientId(null)
-            const planCount = status.plan_ids?.length ?? 1
-            toast.success(
-              planCount > 1
-                ? `Готово: ${planCount} недели. Клиент: ${client.full_name}`
-                : `План успешно сгенерирован (ID: ${status.plan_id})`
-            )
-            if (plansClientId === client.id) handleViewPlans(client.id)
+            const count = status.plan_ids?.length ?? 1
+            toast.success(count > 1 ? `Готово: ${count} недели плана` : 'План успешно создан')
+            if (expandedClient === client.id) await openPlans(client.id)
           } else if (status.status === 'failed') {
-            clearInterval(interval)
+            window.clearInterval(timer)
             setGeneratingClientId(null)
-            toast.error(`Ошибка: ${status.error ?? 'неизвестно'}`)
+            toast.error(`Ошибка генерации: ${status.error ?? 'неизвестно'}`)
           } else if (attempts > maxAttempts) {
-            clearInterval(interval)
+            window.clearInterval(timer)
             setGeneratingClientId(null)
             toast.warning('Превышено время ожидания. Проверьте планы позже.')
           }
-        } catch (err) {
-          console.error(err)
+        } catch {
+          window.clearInterval(timer)
+          setGeneratingClientId(null)
+          toast.error('Не удалось получить статус генерации')
         }
       }, 3000)
-    } catch (err: unknown) {
-      const e = err as { response?: { data?: { detail?: string } } }
-      toast.error(e.response?.data?.detail || 'Ошибка запуска генерации')
+    } catch {
       setGeneratingClientId(null)
+      toast.error('Не удалось запустить генерацию')
     }
   }
 
-  const handleLogout = () => {
-    logout()
-    navigate('/')
-  }
-
-  const badgeFor = (status: string) => {
-    const map: Record<string, string> = {
-      draft_ai: 'bg-yellow-100 text-yellow-800',
-      edited: 'bg-blue-100 text-blue-800',
-      approved: 'bg-green-100 text-green-800',
+  const loadMoreExercises = async () => {
+    setExercisesLoading(true)
+    try {
+      const page = await getExercises({
+        limit: EXERCISES_PAGE_SIZE,
+        offset: exercises.length,
+      })
+      setExercises((prev) => [...prev, ...page])
+      setHasMoreExercises(page.length === EXERCISES_PAGE_SIZE)
+    } catch {
+      toast.error('Не удалось загрузить каталог')
+    } finally {
+      setExercisesLoading(false)
     }
-    const label: Record<string, string> = {
-      draft_ai: '🤖 Черновик',
-      edited: '✏️ Отредактирован',
-      approved: '✅ Утверждён',
-    }
-    return (
-      <span
-        className={`px-2 py-1 text-xs rounded font-medium ${map[status] ?? 'bg-gray-100 text-gray-800'}`}
-      >
-        {label[status] ?? status}
-      </span>
-    )
   }
 
   if (!user) return null
 
   return (
-    <div className="min-h-screen bg-gray-50">
-      <ToastStack messages={toast.messages} onDismiss={toast.dismiss} />
+    <>
+      <AppShell
+        title="Кабинет тренера"
+        subtitle="Клиенты, планы и библиотека упражнений — всё в одном месте."
+        role="trainer"
+        userName={user.full_name}
+        onLogout={handleLogout}
+        actions={
+          <button
+            type="button"
+            onClick={() => setTab('exercises')}
+            className="btn-secondary btn-sm hidden sm:inline-flex"
+          >
+            <IconDumbbell size={14} />
+            Библиотека
+          </button>
+        }
+      >
+        <ToastStack messages={toasts} onDismiss={toast.dismiss} />
 
-      <header className="bg-white border-b sticky top-0 z-10">
-        <div className="max-w-6xl mx-auto px-4 py-4 flex justify-between items-center">
-          <h1 className="text-2xl font-bold text-gray-800">
-            🏋️ Fitness AI Pro
-          </h1>
-          <div className="flex items-center gap-4 text-sm">
-            <span className="text-gray-600">
-              Тренер: <strong>{user.full_name}</strong>
-            </span>
-            <button
-              onClick={handleLogout}
-              className="text-red-600 hover:underline"
-            >
-              Выйти
-            </button>
+        <div className="mb-6 grid gap-3 sm:grid-cols-3">
+          <StatCard icon={<IconUsers size={18} />} label="Клиенты" value={clients.length} tone="emerald" />
+          <StatCard
+            icon={<IconCalendar size={18} />}
+            label="С активной программой"
+            value={activeClients}
+            tone="sky"
+          />
+          <StatCard
+            icon={<IconTrending size={18} />}
+            label="Готовы к планированию"
+            value={activeClients}
+            tone="violet"
+          />
+        </div>
+
+        <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center">
+          <div className="inline-flex rounded-xl bg-slate-100 p-1">
+            {(
+              [
+                { id: 'clients', label: 'Клиенты', Icon: IconUsers },
+                { id: 'exercises', label: 'Библиотека', Icon: IconDumbbell },
+              ] as const
+            ).map(({ id, label, Icon }) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setTab(id)}
+                className={`flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold transition ${
+                  tab === id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'
+                }`}
+              >
+                <Icon size={15} />
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div className="relative sm:ml-auto sm:w-72">
+            <IconSearch size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+            <input
+              className="input pl-9"
+              placeholder={tab === 'clients' ? 'Поиск клиента…' : 'Поиск упражнения…'}
+              value={tab === 'clients' ? search : exerciseQuery}
+              onChange={(event) =>
+                tab === 'clients' ? setSearch(event.target.value) : setExerciseQuery(event.target.value)
+              }
+            />
           </div>
         </div>
-      </header>
 
-      <main className="max-w-6xl mx-auto px-4 py-8">
-        <div className="flex gap-2 mb-6 border-b">
-          {[
-            { id: 'clients' as const, label: '👥 Мои клиенты' },
-            { id: 'exercises' as const, label: '📚 Библиотека' },
-          ].map((t) => (
-            <button
-              key={t.id}
-              onClick={() => setActiveTab(t.id)}
-              className={`px-4 py-2 font-medium border-b-2 ${
-                activeTab === t.id
-                  ? 'border-blue-600 text-blue-600'
-                  : 'border-transparent text-gray-500 hover:text-gray-700'
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
-
-        {isLoading ? (
-          <div className="text-center py-12 text-gray-500">Загрузка...</div>
-        ) : activeTab === 'clients' ? (
-          <div className="space-y-4">
-            <h2 className="text-xl font-bold">Клиенты ({clients.length})</h2>
-            {clients.length === 0 ? (
-              <div className="bg-white p-6 rounded-xl border text-center text-gray-500">
-                У вас пока нет клиентов.
-              </div>
-            ) : (
-              clients.map((c) => (
-                <div
-                  key={c.id}
-                  className="bg-white rounded-xl border shadow-sm"
-                >
-                  <div className="p-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
-                    <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center font-bold">
-                        {c.full_name
-                          .split(' ')
-                          .map((s) => s[0])
-                          .join('')
-                          .slice(0, 2)
-                          .toUpperCase()}
+        {tab === 'clients' ? (
+          isLoading ? (
+            <Spinner label="Загружаем клиентов…" />
+          ) : filteredClients.length === 0 ? (
+            <EmptyState
+              title="Клиентов пока нет"
+              description="Когда клиент зарегистрируется и выберет вас тренером, он появится здесь."
+            />
+          ) : (
+            <div className="grid gap-4 lg:grid-cols-2">
+              {filteredClients.map((client) => (
+                <article key={client.id} className="card overflow-hidden">
+                  <div className="flex items-start gap-3 p-5">
+                    <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-gradient-to-br from-emerald-100 to-teal-100 text-sm font-bold text-emerald-800">
+                      {client.full_name
+                        .split(' ')
+                        .map((part) => part[0])
+                        .join('')
+                        .slice(0, 2)
+                        .toUpperCase()}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-display text-base font-bold text-slate-900">
+                        {client.full_name}
+                      </p>
+                      <p className="truncate text-xs text-slate-500">{client.email}</p>
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        <span className="chip">
+                          {client.fitness_level ? levelLabel(client.fitness_level) : 'Уровень не указан'}
+                        </span>
+                        <span className="chip">{client.weekly_sessions ?? '—'} трен./нед.</span>
+                        {(client.extracted_limitations?.length ?? 0) > 0 ? (
+                          <span className="chip border-amber-200 bg-amber-50 text-amber-700">
+                            {client.extracted_limitations?.length} огранич.
+                          </span>
+                        ) : null}
                       </div>
-                      <div>
-                        <h3 className="font-bold text-lg">{c.full_name}</h3>
-                        <p className="text-sm text-gray-500">
-                          {c.email} • {c.fitness_level ?? 'уровень не указан'}
-                          {c.weekly_sessions
-                            ? ` • ${c.weekly_sessions} трен./нед.`
-                            : ''}
-                        </p>
-                      </div>
-                    </div>
-                    <div className="flex gap-2">
-                      <button
-                        onClick={() => handleViewPlans(c.id)}
-                        className="px-4 py-2 rounded-lg bg-gray-100 text-gray-700 text-sm font-semibold hover:bg-gray-200"
-                      >
-                        📋 Планы
-                      </button>
-                      <button
-                        onClick={() => setModalClient(c)}
-                        disabled={generatingClientId === c.id}
-                        className="px-4 py-2 rounded-lg bg-purple-600 text-white text-sm font-semibold hover:bg-purple-700 disabled:opacity-50"
-                      >
-                        {generatingClientId === c.id
-                          ? '⏳ Генерация...'
-                          : '🪄 Создать план'}
-                      </button>
                     </div>
                   </div>
 
-                  {plansClientId === c.id && (
-                    <div className="p-4 border-t bg-gray-50">
-                      <h4 className="font-semibold text-sm mb-3">Планы:</h4>
+                  <div className="flex gap-2 border-t border-slate-100 px-5 py-3">
+                    <button type="button" onClick={() => openPlans(client.id)} className="btn-secondary btn-sm flex-1">
+                      <IconClipboard size={14} />
+                      Планы
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setGenerateFor(client)}
+                      disabled={generatingClientId === client.id}
+                      className="btn-primary btn-sm flex-1"
+                    >
+                      <IconSparkles size={14} />
+                      {generatingClientId === client.id ? 'Генерация…' : 'Сгенерировать'}
+                    </button>
+                  </div>
+
+                  {expandedClient === client.id ? (
+                    <div className="animate-slide-up border-t border-slate-100 bg-slate-50/70 px-5 py-4">
                       {plansLoading ? (
-                        <p className="text-sm text-gray-500">Загрузка...</p>
+                        <Spinner label="Загружаем планы…" />
                       ) : plans.length === 0 ? (
-                        <p className="text-sm text-gray-500 italic">
-                          Планов нет. Нажмите «Создать план».
+                        <p className="text-sm text-slate-500">
+                          Планов нет — нажмите «Сгенерировать», чтобы создать первый черновик.
                         </p>
                       ) : (
-                        <div className="space-y-2">
-                          {plans.map((p) => (
-                            <div
-                              key={p.id}
-                              onClick={() =>
-                                navigate(`/dashboard/trainer/plans/${p.id}`)
-                              }
-                              className="flex items-center justify-between p-3 bg-white rounded-lg border hover:shadow-sm cursor-pointer"
-                            >
-                              <div>
-                                <div className="font-medium text-sm">
-                                  План #{p.id} • неделя от{' '}
-                                  {new Date(
-                                    p.week_start_date
-                                  ).toLocaleDateString('ru-RU')}
-                                </div>
-                                <div className="text-xs text-gray-500 mt-0.5">
-                                  {new Date(p.created_at).toLocaleString(
-                                    'ru-RU'
-                                  )}{' '}
-                                  • {p.ai_model_version}
-                                </div>
-                              </div>
-                              {badgeFor(p.status)}
-                            </div>
-                          ))}
-                        </div>
+                        <ul className="space-y-2">
+                          {plans.map((plan) => {
+                            const status = statusMeta(plan.status)
+                            return (
+                              <li key={plan.id}>
+                                <button
+                                  type="button"
+                                  onClick={() => navigate(`/dashboard/trainer/plans/${plan.id}`)}
+                                  className="group flex w-full items-center gap-3 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-left transition hover:border-emerald-300 hover:shadow-sm"
+                                >
+                                  <span className="min-w-0 flex-1">
+                                    <span className="block text-sm font-semibold text-slate-800">
+                                      Неделя от {formatDate(plan.week_start_date)}
+                                    </span>
+                                    <span className="block text-xs text-slate-500">
+                                      #{plan.id} · {plan.ai_model_version}
+                                    </span>
+                                  </span>
+                                  <span className={status.className}>{status.label}</span>
+                                  <IconChevronRight
+                                    size={16}
+                                    className="text-slate-300 transition group-hover:text-emerald-500"
+                                  />
+                                </button>
+                              </li>
+                            )
+                          })}
+                        </ul>
                       )}
                     </div>
-                  )}
-                </div>
-              ))
-            )}
-          </div>
+                  ) : null}
+                </article>
+              ))}
+            </div>
+          )
         ) : (
-          <div className="bg-white p-6 rounded-xl border shadow-sm">
-            <h2 className="text-xl font-bold mb-4">
-              Библиотека упражнений ({exercises.length})
-            </h2>
-            {exercises.length === 0 ? (
-              <p className="text-gray-500">Пока нет упражнений.</p>
+          <section className="space-y-4">
+            {exercisesLoading && exercises.length === 0 ? (
+              <Spinner label="Загружаем каталог…" />
+            ) : exercisesError ? (
+              <EmptyState
+                title="Не удалось загрузить каталог"
+                action={
+                  <button type="button" className="btn-secondary btn-sm" onClick={() => setExercisesError(false)}>
+                    Повторить
+                  </button>
+                }
+              />
+            ) : visibleExercises.length === 0 ? (
+              <EmptyState title="Ничего не найдено" description="Попробуйте другой запрос." />
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {exercises.map((ex) => (
-                  <div
-                    key={ex.id}
-                    className="p-4 border rounded-lg hover:shadow-md transition"
+              <>
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => navigate('/dashboard/trainer/exercises/new')}
+                    className="btn-primary btn-sm"
                   >
-                    <div className="font-bold text-lg mb-1">{ex.name}</div>
-                    <div className="text-xs text-gray-500 mb-2">
-                      {ex.is_canonical ? '📘 Канон' : '🔀 Вариант'}
-                    </div>
-                    <div className="text-sm text-gray-600">
-                      Мышцы: {ex.primary_muscles.join(', ') || '—'}
-                    </div>
-                    <div className="text-sm text-gray-600">
-                      Инвентарь: {ex.equipment.join(', ') || '—'}
-                    </div>
+                    <IconPlus size={14} />
+                    Новое упражнение
+                  </button>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                  {visibleExercises.map((exercise) => (
+                    <article
+                      key={exercise.id}
+                      className="card group flex flex-col p-4 transition hover:border-emerald-300 hover:shadow-md"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => navigate(`/dashboard/trainer/exercises/${exercise.id}`)}
+                        className="text-left"
+                      >
+                        <p className="font-semibold text-slate-900 group-hover:text-emerald-700">{exercise.name}</p>
+                      </button>
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {exercise.primary_muscles.slice(0, 3).map((muscle) => (
+                          <span key={muscle} className="chip">
+                            {muscleLabel(muscle)}
+                          </span>
+                        ))}
+                        {exercise.difficulty_level ? (
+                          <span className="chip border-slate-200 bg-slate-50 text-slate-500">
+                            {levelLabel(exercise.difficulty_level)}
+                          </span>
+                        ) : null}
+                      </div>
+                      {exercise.equipment.length > 0 ? (
+                        <p className="mt-2 text-xs text-slate-500">{exercise.equipment.join(' · ')}</p>
+                      ) : null}
+                      <button
+                        type="button"
+                        onClick={() => navigate(`/dashboard/trainer/exercises/${exercise.id}`)}
+                        className="btn-secondary btn-sm mt-3 self-start"
+                      >
+                        <IconPencil size={13} />
+                        Открыть
+                      </button>
+                    </article>
+                  ))}
+                </div>
+                {hasMoreExercises && !exerciseQuery ? (
+                  <div className="text-center">
+                    <button type="button" className="btn-secondary" onClick={loadMoreExercises} disabled={exercisesLoading}>
+                      {exercisesLoading ? 'Загрузка…' : 'Показать ещё'}
+                    </button>
                   </div>
-                ))}
-              </div>
+                ) : null}
+              </>
             )}
+          </section>
+        )}
+      </AppShell>
+
+      <GeneratePlanDialog
+        client={generateFor}
+        onClose={() => setGenerateFor(null)}
+        onSubmit={startGeneration}
+      />
+    </>
+  )
+}
+
+function StatCard({
+  icon,
+  label,
+  value,
+  tone,
+}: {
+  icon: React.ReactNode
+  label: string
+  value: number
+  tone: 'emerald' | 'sky' | 'violet'
+}) {
+  const tones = {
+    emerald: 'bg-emerald-50 text-emerald-600',
+    sky: 'bg-sky-50 text-sky-600',
+    violet: 'bg-violet-50 text-violet-600',
+  }
+  return (
+    <div className="card flex items-center gap-3 p-4">
+      <span className={`grid h-10 w-10 place-items-center rounded-xl ${tones[tone]}`}>{icon}</span>
+      <div>
+        <p className="stat-label">{label}</p>
+        <p className="stat-value">{value}</p>
+      </div>
+    </div>
+  )
+}
+
+const FOCUS_OPTIONS = [
+  { value: 'full_body', label: 'Всё тело' },
+  { value: 'legs', label: 'Ноги' },
+  { value: 'chest', label: 'Грудь' },
+  { value: 'back', label: 'Спина' },
+  { value: 'shoulders', label: 'Плечи' },
+  { value: 'arms', label: 'Руки' },
+  { value: 'core', label: 'Пресс' },
+]
+
+function GeneratePlanDialog({
+  client,
+  onClose,
+  onSubmit,
+}: {
+  client: Client | null
+  onClose: () => void
+  onSubmit: (payload: {
+    period: PlanPeriod
+    focus?: string
+    exercise_count?: number
+    duration_minutes?: number
+    weekly_sessions?: number
+  }) => void
+}) {
+  const [period, setPeriod] = useState<PlanPeriod>('week')
+  const [focus, setFocus] = useState('full_body')
+  const [exerciseCount, setExerciseCount] = useState(5)
+  const [duration, setDuration] = useState<number | undefined>(undefined)
+  const [weeklySessions, setWeeklySessions] = useState<number | undefined>(client?.weekly_sessions ?? 3)
+  const [loadedFor, setLoadedFor] = useState(client)
+
+  // Диалог открывается для другого клиента — подставить его настройки.
+  if (client !== loadedFor) {
+    setLoadedFor(client)
+    setPeriod('week')
+    setWeeklySessions(client?.weekly_sessions ?? 3)
+  }
+
+  const submit = () => {
+    if (period === 'single') {
+      onSubmit({ period, focus, exercise_count: exerciseCount, duration_minutes: duration })
+    } else {
+      onSubmit({ period, weekly_sessions: weeklySessions })
+    }
+  }
+
+  return (
+    <Modal
+      open={client !== null}
+      title="Сформировать программу"
+      description={client ? `Клиент: ${client.full_name}` : undefined}
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="btn-secondary" onClick={onClose}>
+            Отмена
+          </button>
+          <button type="button" className="btn-primary" onClick={submit}>
+            <IconSparkles size={15} />
+            Запустить ИИ
+          </button>
+        </>
+      }
+    >
+      <div className="space-y-5">
+        <div>
+          <p className="label">Формат</p>
+          <div className="grid grid-cols-3 gap-2">
+            {(
+              [
+                { id: 'single', label: 'Тренировка', hint: '1 день' },
+                { id: 'week', label: 'Неделя', hint: '3–4 недели скелета' },
+                { id: 'month', label: 'Мезоцикл', hint: '4 недели прогрессии' },
+              ] as { id: PlanPeriod; label: string; hint: string }[]
+            ).map((option) => (
+              <button
+                key={option.id}
+                type="button"
+                onClick={() => setPeriod(option.id)}
+                className={`rounded-xl border p-3 text-left transition ${
+                  period === option.id
+                    ? 'border-emerald-500 bg-emerald-50'
+                    : 'border-slate-200 hover:border-slate-300'
+                }`}
+              >
+                <span className="block text-sm font-semibold text-slate-900">{option.label}</span>
+                <span className="block text-[11px] text-slate-500">{option.hint}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {period === 'single' ? (
+          <>
+            <div>
+              <label className="label" htmlFor="focus">
+                Фокус тренировки
+              </label>
+              <select id="focus" className="input" value={focus} onChange={(event) => setFocus(event.target.value)}>
+                {FOCUS_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <p className="label">Упражнений: {exerciseCount}</p>
+              <input
+                type="range"
+                min={3}
+                max={10}
+                value={exerciseCount}
+                onChange={(event) => setExerciseCount(Number(event.target.value))}
+                className="w-full accent-emerald-600"
+              />
+            </div>
+            <div>
+              <label className="label" htmlFor="duration">
+                Длительность, мин (опционально)
+              </label>
+              <input
+                id="duration"
+                type="number"
+                min={10}
+                max={180}
+                className="input"
+                value={duration ?? ''}
+                onChange={(event) => setDuration(event.target.value ? Number(event.target.value) : undefined)}
+                placeholder="45"
+              />
+            </div>
+          </>
+        ) : (
+          <div>
+            <label className="label" htmlFor="sessions">
+              Тренировок в неделю
+            </label>
+            <input
+              id="sessions"
+              type="number"
+              min={1}
+              max={7}
+              className="input"
+              value={weeklySessions ?? ''}
+              onChange={(event) =>
+                setWeeklySessions(event.target.value ? Number(event.target.value) : undefined)
+              }
+              placeholder="3"
+            />
+            {period === 'month' ? (
+              <p className="mt-2 flex items-center gap-1.5 text-xs text-slate-500">
+                <IconPlus size={12} />
+                Месячный план: калибровка → прогрессия → прогрессия → разгрузочная неделя.
+              </p>
+            ) : null}
           </div>
         )}
-      </main>
-
-      <GeneratePlanModal
-        open={modalClient !== null}
-        clientName={modalClient?.full_name ?? ''}
-        defaultWeeklySessions={modalClient?.weekly_sessions ?? undefined}
-        onCancel={() => setModalClient(null)}
-        onSubmit={handleGenerateSubmit}
-      />
-    </div>
+      </div>
+    </Modal>
   )
 }

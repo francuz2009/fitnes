@@ -53,6 +53,16 @@ export async function getPlansForClient(
   return data
 }
 
+/**
+ * Утверждённые планы текущего клиента.
+ * Клиентский дашборд должен использовать именно этот эндпоинт:
+ * тренерский /api/trainer/clients/{id}/plans для клиента отвечает 403.
+ */
+export async function getMyPlans(): Promise<PlanSummary[]> {
+  const { data } = await api.get<PlanSummary[]>('/api/plans/my')
+  return data
+}
+
 export async function getPlanDetails(planId: number): Promise<PlanFull> {
   const { data } = await api.get<PlanFull>(`/api/plans/${planId}`)
   return data

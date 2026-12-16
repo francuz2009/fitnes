@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, ForeignKey, Boolean, DateTime, Float, Text, Enum as SQLEnum, UniqueConstraint
+from sqlalchemy import Column, Integer, String, ForeignKey, Boolean, DateTime, Float, Text, Enum as SQLEnum, UniqueConstraint, Index
 from sqlalchemy.dialects.postgresql import JSONB, ARRAY
 from sqlalchemy.orm import relationship
 from datetime import datetime
@@ -41,6 +41,9 @@ class AuthorRoleEnum(str, enum.Enum):
 class User(Base):
     """Объединяет Auth и профиль клиента из ТЗ (раздел 3.1)"""
     __tablename__ = "users"
+    __table_args__ = (
+        Index("ix_users_trainer_role", "trainer_id", "role"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     email = Column(String, unique=True, index=True, nullable=False)
@@ -85,6 +88,11 @@ class Exercise(Base):
     variant_context = Column(JSONB, default={})
     is_canonical = Column(Boolean, default=False)
 
+    # Пригодность к генерации плана: false для битых/AI-записей,
+    # смысл которых нельзя проверить. NULL — проверено.
+    plan_eligible = Column(Boolean, nullable=True)
+    plan_excluded_reason = Column(String(64), nullable=True)
+
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -127,6 +135,10 @@ class ExerciseMedia(Base):
 class WeeklyPlan(Base):
     """Недельные планы (версионирование)"""
     __tablename__ = "weekly_plans"
+    __table_args__ = (
+        Index("ix_weekly_plans_client_status_week", "client_id", "status", "week_start_date"),
+        Index("ix_weekly_plans_trainer_week", "trainer_id", "week_start_date"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     client_id = Column(Integer, ForeignKey("users.id"), nullable=False)
@@ -136,6 +148,11 @@ class WeeklyPlan(Base):
     status = Column(SQLEnum(PlanStatusEnum), default=PlanStatusEnum.draft_ai)
     plan_data = Column(JSONB, nullable=False)
     ai_model_version = Column(String, nullable=True)
+
+    # Мезоцикл: номер недели внутри 4-недельного блока, фаза и темп.
+    mesocycle_week = Column(Integer, nullable=True)
+    phase = Column(String(32), nullable=True)
+    tempo = Column(String(32), nullable=True)
 
     created_at = Column(DateTime, default=datetime.utcnow)
     approved_at = Column(DateTime, nullable=True)
@@ -154,6 +171,9 @@ class WeeklyPlan(Base):
 class PlanComment(Base):
     """Комментарии клиента/тренера после утверждения"""
     __tablename__ = "plan_comments"
+    __table_args__ = (
+        Index("ix_plan_comments_plan_created", "plan_id", "created_at"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     plan_id = Column(Integer, ForeignKey("weekly_plans.id"), nullable=False)
@@ -174,6 +194,14 @@ class ClientPerformanceLog(Base):
     Используется для подстановки рабочих весов при генерации плана.
     """
     __tablename__ = "client_performance_logs"
+    __table_args__ = (
+        Index(
+            "ix_client_performance_logs_client_variant_performed",
+            "client_id",
+            "exercise_variant_id",
+            "performed_at",
+        ),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     client_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
