@@ -30,6 +30,7 @@ def update_user_profile(
     """
     # 1. Сохраняем все переданные поля
     update_data = profile_update.model_dump(exclude_unset=True)
+    previous_notes = current_user.free_text_notes
 
     for field, value in update_data.items():
         setattr(current_user, field, value)
@@ -45,7 +46,13 @@ def update_user_profile(
     db.refresh(current_user)
 
     # 3. Если есть новый свободный текст — запускаем извлечение ограничений в фоне
-    if profile_update.free_text_notes is not None:
+    # LLM-извлечение запускаем только при реальном изменении текста:
+    # повторное сохранение профиля не должно порождать лишний вызов модели.
+    notes_changed = (
+        profile_update.free_text_notes is not None
+        and profile_update.free_text_notes != previous_notes
+    )
+    if notes_changed:
         background_tasks.add_task(
             extract_limitations_task,
             current_user.id,

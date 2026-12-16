@@ -28,6 +28,7 @@ import re
 from sqlalchemy.orm import Session
 
 from app.models import Exercise, User
+from app.services.weight_updater import check_minimum_volume, level_conflicts
 from app.schemas import SingleWorkoutDraft, SingleWorkoutRequest, WeeklyPlanDraft
 
 logger = logging.getLogger(__name__)
@@ -60,58 +61,45 @@ FOCUS_MUSCLE_MAP: dict[str, set[str] | None] = {
 }
 
 
-# ─── Семантические группы движений ───────────────────────────────────────────
-# Ключевое слово в названии → тип движения.
-# Используется для ловли «3 жима лёжа в одном дне».
-_MOVEMENT_KEYWORDS: dict[str, str] = {
-    # жимы (лёжа, стоя, гантелей, штанги, в тренажёре)
-    "жим": "жим",
-    "press": "жим",
-    "bench": "жим",         # "bench press" → жим
-    # тяги (штанги, гантели, блока, к лицу)
-    "тяга": "тяга",
-    "row": "тяга",
-    "pulldown": "тяга",
-    "pull-up": "подтягивания",
-    "pullup": "подтягивания",
-    "подтягивания": "подтягивания",
-    # приседания (со штангой, в гаке, кубковые)
-    "присед": "присед",
-    "squat": "присед",
-    # выпады
-    "выпад": "выпад",
-    "lunge": "выпад",
-    # отжимания
-    "отжимания": "отжимания",
-    "push-up": "отжимания",
-    "pushup": "отжимания",
-    "dip": "отжимания",
-    # разводка / бабочка
-    "разводка": "разводка",
-    "fly": "разводка",
-    "бабочка": "разводка",
-    "crossover": "разводка",
-    # становая / румынская
-    "становая": "становая",
-    "deadlift": "становая",
-    # французский жим / разгибание
-    "французский": "французский",
-    "pushdown": "французский",
-    "extension": "французский",
-    # сгибание на бицепс
-    "сгибание": "сгибание",
-    "curl": "сгибание",
+# ─── Семантические дубли: по главной мышце + паттерну ───────────────────────
+#
+# Раньше сравнивались ключевые слова в названии («жим»/«press»…), из-за чего
+# ЛЮБЫЕ два «жима» в дне (жим лёжа + жим над головой) считались дублем — это
+# противоречит модульному шаблону («день груди: 1 жим + 1 разводка +
+# 1 трицепс»). Теперь дубль = упражнения с одной
+# ГЛАВНОЙ gross-группой и ОДНИМ паттерном движения (например, две тяги
+# горизонтального блока в дне).
+
+
+_PATTERN_FAMILY = {
+    "squat": "squat", "hinge": "hinge", "lunge": "lunge",
+    "horizontal_push": "push", "vertical_push": "push", "fly": "fly",
+    "horizontal_pull": "pull", "vertical_pull": "pull",
+    "curl": "curl", "extension": "extension",
+    "crunch": "core", "plank": "core", "rotation": "core", "leg_raise": "core",
+    "calf_raise": "calf", "shrug": "shrug", "carry": "carry", "isolation": "isolation",
 }
 
 
-def _extract_movement_group(name: str) -> str | None:
-    """Определяет тип движения по названию упражнения."""
-    name_l = (name or "").lower()
-    # Порядок важен: длинные ключи должны проверяться раньше коротких
-    for keyword in sorted(_MOVEMENT_KEYWORDS.keys(), key=len, reverse=True):
-        if keyword in name_l:
-            return _MOVEMENT_KEYWORDS[keyword]
-    return None
+def _movement_pattern_of(ex: Exercise) -> str:
+    """Семейство паттерна: «жим лёжа» и «жим над головой» — один тип движения,
+    а «приседания» и «подъём на носки» — разные."""
+    value = str(getattr(ex, "movement_pattern", "") or "").strip().lower()
+    if value in ("", "compound"):
+        return "generic"
+    return _PATTERN_FAMILY.get(value, value)
+
+
+def _primary_group_of(ex: Exercise) -> str | None:
+    from app.services.split_templates import muscle_groups_from_exercise
+
+    context = getattr(ex, "variant_context", None) or {}
+    groups = context.get("muscle_groups") or []
+    if not groups:
+        groups = muscle_groups_from_exercise(
+            getattr(ex, "primary_muscles", None), context.get("secondary_muscles")
+        )
+    return groups[0] if groups else None
 
 
 def _check_semantic_duplicates(
@@ -119,25 +107,28 @@ def _check_semantic_duplicates(
     ex_map: dict[int, Exercise],
 ) -> list[str]:
     """
-    Проверяет семантические дубли: несколько упражнений одного типа движения
-    (2+ жима, 2+ тяги, 2+ приседа) в одном дне — это одна нагрузка.
+    Дубли одного «эффекта»: одна главная мышца + один паттерн движения
+    в одном дне — это повторная нагрузка, а не разнообразие.
     """
     warnings: list[str] = []
-    by_group: dict[str, list[str]] = {}
-
+    by_key: dict[tuple[str, str], list[str]] = {}
     for ex in exercises:
-        name = getattr(ex, "exercise_name", "") or ""
-        group = _extract_movement_group(name)
-        if not group:
+        ex_obj = ex_map.get(getattr(ex, "exercise_variant_id", None))
+        if ex_obj is None:
             continue
-        by_group.setdefault(group, []).append(name)
+        group = _primary_group_of(ex_obj)
+        pattern = _movement_pattern_of(ex_obj)
+        if not group or pattern == "generic":
+            continue
+        by_key.setdefault((group, pattern), []).append(
+            getattr(ex, "exercise_name", "") or ""
+        )
 
-    for group, names in by_group.items():
+    for (group, pattern), names in by_key.items():
         if len(names) > 1:
             warnings.append(
-                f"Семантические дубли (тип '{group}'): {', '.join(names)}. "
-                f"Оставьте одно упражнение этого типа и добавьте другое "
-                f"(другая мышца / другой паттерн)."
+                f"Дубль нагрузки ({group} · {pattern}): {', '.join(names)}. "
+                f"Оставьте одно и добавьте упражнение на другую мышцу или паттерн."
             )
     return warnings
 
@@ -223,15 +214,27 @@ def run_rule_engine(
     draft: WeeklyPlanDraft,
     client: User,
     db: Session,
+    days: list | None = None,
 ) -> list[str]:
+    """
+    Проверка недельного черновика.
+
+    `days` — скелет сплита (DayFocus из split_templates). Если передан,
+    включаются правила покрытия групп и объёма (ТЗ 3.3 / 9):
+      - день плана соответствует дню скелета по порядку;
+      - обязательные группы дня покрыты упражнениями;
+      - недельный объём на мышцу не ниже минимума.
+    """
     warnings: list[str] = []
     limitations = client.extracted_limitations or []
 
-    # Правило 1: число тренировочных дней
-    if client.weekly_sessions and len(draft.days) != client.weekly_sessions:
+    # Правило 1: число дней тренировок == weekly_sessions
+    # (дни отдыха не считаются; ТЗ 3.3: «число тренировочных дней ≤ weekly_sessions»)
+    training_days = [d for d in draft.days if getattr(d, "exercises", None)]
+    if client.weekly_sessions and len(training_days) != client.weekly_sessions:
         warnings.append(
             f"Несоответствие: клиент запланировал {client.weekly_sessions} тренировок/нед, "
-            f"но в плане {len(draft.days)} дней."
+            f"но в плане {len(training_days)} тренировочных дней."
         )
 
     variant_ids = [ex.exercise_variant_id for d in draft.days for ex in d.exercises]
@@ -292,11 +295,120 @@ def run_rule_engine(
                 "риск перетренированности."
             )
 
-    # Правило 7: СЕМАНТИЧЕСКИЕ ДУБЛИ (новое)
+    # Правило 7: семантические дубли (одна главная мышца + один паттерн)
     for day in draft.days:
         for w in _check_semantic_duplicates(day.exercises, ex_map):
             warnings.append(f"День {day.day_of_week}: {w}")
 
+    # Правило 8: соответствие скелету сплита и покрытие групп
+    if days:
+        warnings.extend(_check_against_skeleton(draft, days, ex_map))
+
+    # Правило 9: минимальный недельный объём на мышцу
+    groups_by_variant = {
+        variant_id: _groups_of_exercise(ex_obj) for variant_id, ex_obj in ex_map.items()
+    }
+    warnings.extend(check_minimum_volume(
+        {"days": [d.model_dump() for d in draft.days]},
+        groups_by_variant,
+        client.fitness_level.value if hasattr(client.fitness_level, "value") else client.fitness_level,
+    ))
+
+    # Правило 10: уровень упражнений vs уровень клиента
+    levels = {
+        variant_id: (ex_obj.difficulty_level or "intermediate")
+        for variant_id, ex_obj in ex_map.items()
+    }
+    warnings.extend(level_conflicts(
+        {"days": [d.model_dump() for d in draft.days]},
+        levels,
+        client.fitness_level.value if hasattr(client.fitness_level, "value") else client.fitness_level,
+    ))
+
+    return warnings
+
+
+# ─── Скелет сплита: покрытие групп и «не в тему» ─────────────────────────────
+
+_GROUPWORD_TO_MUSCLE = {
+    "chest": "chest", "грудь": "chest", "спина": "back", "back": "back",
+    "плечи": "shoulders", "shoulders": "shoulders", "ноги": "legs", "legs": "legs",
+    "ягодицы": "glutes", "glutes": "glutes", "бицепс": "biceps", "biceps": "biceps",
+    "трицепс": "triceps", "triceps": "triceps", "пресс": "abs", "abs": "abs",
+    "предплечья": "forearms", "forearms": "forearms",
+}
+
+
+def _groups_of_exercise(ex_obj: Exercise) -> list[str]:
+    from app.services.split_templates import muscle_groups_from_exercise
+
+    context = getattr(ex_obj, "variant_context", None) or {}
+    groups = muscle_groups_from_exercise(
+        getattr(ex_obj, "primary_muscles", None), context.get("secondary_muscles")
+    )
+    return groups or list(context.get("muscle_groups") or [])
+
+
+def _check_against_skeleton(
+    draft: WeeklyPlanDraft,
+    days: list,
+    ex_map: dict[int, Exercise],
+) -> list[str]:
+    """
+    Сверяет тренировочные дни с днём скелета:
+      - покрытие обязательных групп дня;
+      - упражнения вне групп скелета (soft warning).
+    """
+    warnings: list[str] = []
+    training_days = [d for d in draft.days if getattr(d, "exercises", None)]
+    # Целевая программа недели: набор слотов по дням (из slot_catalog).
+    from app.services.slot_catalog import program_for
+
+    program = program_for(len(training_days))
+    if program is not None:
+        for day in training_days:
+            slots = program.slots_for(day.day_of_week)
+            if not slots:
+                continue
+            expected = {slot.group for slot in slots}
+            covered: set[str] = set()
+            for ex in day.exercises:
+                ex_obj = ex_map.get(ex.exercise_variant_id)
+                if ex_obj is not None:
+                    covered.update(_groups_of_exercise(ex_obj))
+            missing = expected - covered
+            if missing:
+                warnings.append(
+                    f"День {day.day_of_week}: в программе ожидались группы "
+                    f"{', '.join(sorted(missing))} — не покрыты."
+                )
+        return warnings
+
+    # Скелет недели: дни тренировок (в схеме Пн/Ср/Пт и т. п.), без «отдыха».
+    skeleton_days = [day for day in days if getattr(day, "required_groups", ())]
+    for index, day in enumerate(training_days):
+        if index >= len(skeleton_days):
+            break
+        skeleton = skeleton_days[index]
+        allowed_groups = set(skeleton.required_groups) | set(skeleton.optional_groups)
+        covered: set[str] = set()
+        for ex in day.exercises:
+            ex_obj = ex_map.get(ex.exercise_variant_id)
+            if ex_obj is None:
+                continue
+            covered.update(_groups_of_exercise(ex_obj))
+        missing = set(skeleton.required_groups) - covered
+        if missing:
+            warnings.append(
+                f"День {day.day_of_week} («{skeleton.label}»): не покрыты группы "
+                f"{', '.join(sorted(missing))} — агент не выполнил скелет сплита."
+            )
+        out_of_scope = covered - allowed_groups
+        if out_of_scope and len(out_of_scope) > 1:
+            warnings.append(
+                f"День {day.day_of_week} («{skeleton.label}»): упражнения вне скелета дня "
+                f"({', '.join(sorted(out_of_scope))}) — проверьте, что они уместны."
+            )
     return warnings
 
 

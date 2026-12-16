@@ -6,7 +6,7 @@ from app.database import get_db
 from app.models import User, WeeklyPlan
 from app.schemas import ClientResponse
 from app.auth import get_current_user
-from app.services.weight_updater import on_plan_approved
+from app.routers.plans import approve_plan as approve_plan_impl
 
 router = APIRouter(prefix="/api/trainer", tags=["Trainer"])
 
@@ -33,10 +33,10 @@ def get_client_plans(
     if current_user.role not in ["trainer", "admin"]:
         raise HTTPException(status_code=403, detail="Доступ запрещен")
 
-    client = db.query(User).filter(
-        User.id == client_id,
-        User.trainer_id == current_user.id
-    ).first()
+    client_query = db.query(User).filter(User.id == client_id)
+    if current_user.role == "trainer":
+        client_query = client_query.filter(User.trainer_id == current_user.id)
+    client = client_query.first()
     if not client:
         raise HTTPException(status_code=404, detail="Клиент не найден или не принадлежит вам")
 
@@ -67,24 +67,11 @@ def approve_plan_legacy(
     Альтернативный эндпоинт утверждения (для совместимости).
     Также запускает flywheel обновления весов.
     """
-    if current_user.role not in ["trainer", "admin"]:
-        raise HTTPException(status_code=403, detail="Доступ запрещен")
-
-    plan = db.query(WeeklyPlan).filter(WeeklyPlan.id == plan_id).first()
-    if not plan:
-        raise HTTPException(status_code=404, detail="План не найден")
-
-    if plan.trainer_id != current_user.id:
-        raise HTTPException(status_code=403, detail="Вы не являетесь тренером этого клиента")
-
-    plan.status = "approved"
-    plan.approved_at = datetime.utcnow()
-    db.commit()
-
-    on_plan_approved(plan_id, db)
-
+    # Единая реализация с /api/plans/{id}/approve: guard от повторного approve,
+    # версия плана, flywheel весов, обогащение каталога и аудит diff.
+    result = approve_plan_impl(plan_id, current_user, db)
     return {
         "message": "План успешно утвержден",
-        "plan_id": plan.id,
-        "status": plan.status,
+        "plan_id": result["plan_id"],
+        "status": result["status"],
     }

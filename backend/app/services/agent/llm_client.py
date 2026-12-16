@@ -50,14 +50,41 @@ EXERCISE_GENERATION_OPTIONS = {
     "num_predict": 3000,
 }
 
-# Plan: недельный план или одна тренировка — длинный ответ
 # Plan: недельный план или одна тренировка — длинный ответ.
-
+#
+# ТЗ 5.2: контекст 4–6K токенов (RTX 2050, 4 ГБ VRAM). num_predict подобран
+# эмпирически на qwen2.5:3b: при 2200 недельный черновик обрывался (EOF в JSON),
+# при 3000 — валиден. JSON-схема ответа в Ollama тоже занимает контекст
+# (формат-буфер), поэтому num_ctx учитывает ~1.5K символов схемы.
 PLAN_OPTIONS = {
     "temperature": 0.3,
-    "num_ctx": 6144,          # было 4096 — теперь с запасом
-    "num_predict": 2000,      # было 1500 — запас на длинный план
+    "num_ctx": 6144,
+    "num_predict": 3000,
 }
+
+# Компактная схема для малого контекста (qwen2.5:3b на 4 ГБ VRAM).
+# Structured output ограничивает декодер, но описание каждого поля занимает
+# контекст и «раздувает» ответ; для локальной 3B модели проверено: с описаниями
+# недельный план на пуле 40+ упражнений обрывается по num_predict, без них —
+# ответ короче и валиден. Валидация Pydantic при этом остаётся полной.
+_COMPACT_SCHEMA_MODELS = {"WeeklyPlanDraft", "SingleWorkoutDraft"}
+
+
+def _compact_schema(model_cls: type) -> dict:
+    """JSON Schema без description — экономия контекста для малых моделей."""
+    return _strip_descriptions(model_cls.model_json_schema())
+
+
+def _strip_descriptions(node):
+    if isinstance(node, dict):
+        return {
+            key: _strip_descriptions(value)
+            for key, value in node.items()
+            if key not in ("description", "title")
+        }
+    if isinstance(node, list):
+        return [_strip_descriptions(item) for item in node]
+    return node
 
 
 # ─── Подготовка схемы для Ollama ─────────────────────────────────────────────
@@ -134,7 +161,12 @@ def structured_chat(
     """
     target_model = model or settings.main_model
     opts = options or PLAN_OPTIONS
-    schema = _flatten_schema(model_cls.model_json_schema())
+    # Компактная схема без description: крупные задания плана идут на 3B-модели
+    # с ограниченным контекстом — описания полей там только съедают num_predict.
+    if model_cls.__name__ in _COMPACT_SCHEMA_MODELS:
+        schema = _flatten_schema(_compact_schema(model_cls))
+    else:
+        schema = _flatten_schema(model_cls.model_json_schema())
 
     last_error: str | None = None
     current_prompt = prompt

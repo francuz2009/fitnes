@@ -1,258 +1,311 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
-  logout,
   getCurrentUser,
-  getPlansForClient,
-  getPlanDetails,
+  getMyPlans,
   getPlanComments,
+  getPlanDetails,
+  logout,
   postPlanComment,
 } from '../api'
-import type { PlanSummary, PlanFull, PlanComment } from '../api'
-import { ToastStack, useToast } from '../components/Toast'
+import type { PlanComment, PlanFull, PlanSummary, PlannedExercise } from '../api'
+import { AppShell, EmptyState, Spinner } from '../components/AppShell'
+import { ToastStack } from '../components/Toast'
+import { useToast } from '../components/useToast'
+import {
+  IconCalendar,
+  IconCheck,
+  IconClock,
+  IconDumbbell,
+  IconTrending,
+} from '../components/icons'
+import {
+  WEEKDAYS,
+  focusAccent,
+  formatDate,
+  formatDateTime,
+  parseRir,
+  planVolume,
+  totalSets,
+} from '../lib/plan'
 
 export default function ClientDashboard() {
   const navigate = useNavigate()
   const [user] = useState(() => getCurrentUser())
-  const toast = useToast()
+  const [toasts, toast] = useToast()
 
   const [plans, setPlans] = useState<PlanSummary[]>([])
-  const [selectedPlan, setSelectedPlan] = useState<PlanFull | null>(null)
+  const [selected, setSelected] = useState<PlanFull | null>(null)
   const [comments, setComments] = useState<PlanComment[]>([])
   const [commentText, setCommentText] = useState('')
   const [isLoading, setIsLoading] = useState(true)
-
-  useEffect(() => {
-    if (!user) {
-      navigate('/')
-      return
-    }
-    const load = async () => {
-      try {
-        const all = await getPlansForClient(user.id).catch(() => [])
-        const approved = all.filter((p) => p.status === 'approved')
-        setPlans(approved)
-        if (approved.length > 0) {
-          await openPlan(approved[0].id)
-        }
-      } catch (e) {
-        console.error(e)
-      } finally {
-        setIsLoading(false)
-      }
-    }
-    load()
-  }, [])
-
-  const openPlan = async (planId: number) => {
-    try {
-      const [full, cm] = await Promise.all([
-        getPlanDetails(planId),
-        getPlanComments(planId).catch(() => []),
-      ])
-      setSelectedPlan(full)
-      setComments(cm)
-    } catch (e) {
-      console.error(e)
-      toast.error('Не удалось открыть план')
-    }
-  }
-
-  const handleAddComment = async (variantId?: number) => {
-    if (!selectedPlan || !commentText.trim()) return
-    try {
-      const c = await postPlanComment(selectedPlan.id, {
-        comment_text: commentText.trim(),
-        exercise_variant_id: variantId ?? null,
-      })
-      setComments((prev) => [...prev, c])
-      setCommentText('')
-      toast.success('Комментарий отправлен')
-    } catch (e: unknown) {
-      const err = e as { response?: { data?: { detail?: string } } }
-      toast.error(err.response?.data?.detail ?? 'Ошибка')
-    }
-  }
+  const [isSending, setIsSending] = useState(false)
 
   const handleLogout = () => {
     logout()
-    navigate('/')
+    navigate('/', { replace: true })
+  }
+
+  const openPlan = useCallback(
+    async (planId: number) => {
+      try {
+        const [plan, planComments] = await Promise.all([
+          getPlanDetails(planId),
+          getPlanComments(planId).catch(() => []),
+        ])
+        setSelected(plan)
+        setComments(planComments)
+      } catch {
+        toast.error('Не удалось открыть план')
+      }
+    },
+    [toast]
+  )
+
+  useEffect(() => {
+    if (!user) {
+      navigate('/', { replace: true })
+      return
+    }
+    let cancelled = false
+    getMyPlans()
+      .then(async (list) => {
+        if (cancelled) return
+        setPlans(list)
+        if (list.length > 0) await openPlan(list[0].id)
+      })
+      .catch(() => toast.error('Не удалось загрузить планы'))
+      .finally(() => {
+        if (!cancelled) setIsLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [user, navigate, openPlan, toast])
+
+  const volume = planVolume(selected)
+  const trainingDays = useMemo(
+    () => (selected?.plan_data.days ?? []).filter((day) => day.exercises.length > 0),
+    [selected]
+  )
+
+  const sendComment = async (exercise?: PlannedExercise) => {
+    if (!selected || !commentText.trim()) return
+    setIsSending(true)
+    try {
+      const created = await postPlanComment(selected.id, {
+        comment_text: commentText.trim(),
+        exercise_variant_id: exercise?.exercise_variant_id ?? null,
+      })
+      setComments((prev) => [...prev, created])
+      setCommentText('')
+      toast.success('Комментарий отправлен тренеру')
+    } catch {
+      toast.error('Не удалось отправить комментарий')
+    } finally {
+      setIsSending(false)
+    }
   }
 
   if (!user) return null
 
   return (
-    <div className="min-h-screen bg-gray-50">
-      <ToastStack messages={toast.messages} onDismiss={toast.dismiss} />
+    <>
+      <AppShell
+        title={`Привет, ${user.full_name.split(' ')[0]}!`}
+        subtitle="Здесь ваш утверждённый план: техника, объём и комментарии тренеру."
+        role="client"
+        userName={user.full_name}
+        onLogout={handleLogout}
+      >
+        <ToastStack messages={toasts} onDismiss={toast.dismiss} />
 
-      <header className="bg-white border-b">
-        <div className="max-w-5xl mx-auto px-4 py-4 flex justify-between items-center">
-          <h1 className="text-2xl font-bold">🏋️ Мой Фитнес</h1>
-          <div className="flex items-center gap-4 text-sm">
-            <span className="text-gray-600">
-              Привет, <strong>{user.full_name}</strong>
-            </span>
-            <button
-              onClick={handleLogout}
-              className="text-red-600 hover:underline"
-            >
-              Выйти
-            </button>
-          </div>
-        </div>
-      </header>
+        {isLoading ? (
+          <Spinner label="Загружаем планы…" />
+        ) : plans.length === 0 ? (
+          <EmptyState
+            title="Планов пока нет"
+            description="Как только тренер утвердит первую программу, она появится здесь."
+          />
+        ) : (
+          <div className="grid gap-6 lg:grid-cols-[280px_minmax(0,1fr)]">
+            <aside className="space-y-2">
+              <p className="label">Мои планы · {plans.length}</p>
+              {plans.map((plan) => {
+                const active = selected?.id === plan.id
+                return (
+                  <button
+                    key={plan.id}
+                    type="button"
+                    onClick={() => openPlan(plan.id)}
+                    className={`w-full rounded-xl border px-4 py-3 text-left transition ${
+                      active
+                        ? 'border-emerald-400 bg-emerald-50/70 shadow-sm'
+                        : 'border-slate-200 bg-white hover:border-slate-300'
+                    }`}
+                  >
+                    <span className="block text-sm font-semibold text-slate-800">
+                      Неделя от {formatDate(plan.week_start_date)}
+                    </span>
+                    <span className="mt-0.5 block text-xs text-slate-500">
+                      Утверждён {formatDate(plan.approved_at)}
+                    </span>
+                  </button>
+                )
+              })}
+            </aside>
 
-      <main className="max-w-5xl mx-auto px-4 py-8 grid grid-cols-1 lg:grid-cols-4 gap-6">
-        <aside className="lg:col-span-1">
-          <h2 className="font-bold mb-3">Мои планы ({plans.length})</h2>
-          {isLoading ? (
-            <p className="text-gray-500 text-sm">Загрузка...</p>
-          ) : plans.length === 0 ? (
-            <div className="bg-white border rounded p-4 text-sm text-gray-500">
-              Планов пока нет. Как только тренер утвердит план — он появится
-              здесь.
-            </div>
-          ) : (
-            <ul className="space-y-2">
-              {plans.map((p) => (
-                <li
-                  key={p.id}
-                  onClick={() => openPlan(p.id)}
-                  className={`p-3 rounded-lg border cursor-pointer text-sm ${
-                    selectedPlan?.id === p.id
-                      ? 'bg-blue-50 border-blue-300'
-                      : 'bg-white hover:bg-gray-50'
-                  }`}
-                >
-                  <div className="font-medium">
-                    Неделя от{' '}
-                    {new Date(p.week_start_date).toLocaleDateString('ru-RU')}
+            <section className="space-y-4">
+              {!selected ? (
+                <EmptyState title="Выберите план" />
+              ) : (
+                <>
+                  <div className="card overflow-hidden">
+                    <div className="flex flex-wrap items-center gap-3 bg-gradient-to-r from-emerald-600 to-teal-700 px-5 py-5 text-white">
+                      <div className="flex-1">
+                        <p className="text-xs uppercase tracking-wide text-emerald-100">Программа клиента</p>
+                        <p className="font-display text-xl font-extrabold">
+                          План от {formatDate(selected.week_start_date)}
+                        </p>
+                      </div>
+                      <span className="badge bg-white/15 text-white ring-1 ring-white/25">
+                        <IconCheck size={12} /> Утверждён
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-px bg-slate-100 sm:grid-cols-4">
+                      <Metric icon={<IconCalendar size={15} />} label="Тренировок" value={volume.trainingDays} />
+                      <Metric icon={<IconDumbbell size={15} />} label="Упражнений" value={volume.exercises} />
+                      <Metric icon={<IconTrending size={15} />} label="Сетов" value={volume.sets} />
+                      <Metric icon={<IconClock size={15} />} label="Минут" value={volume.minutes} />
+                    </div>
                   </div>
-                  <div className="text-xs text-gray-500 mt-0.5">
-                    Утверждён{' '}
-                    {p.approved_at
-                      ? new Date(p.approved_at).toLocaleDateString('ru-RU')
-                      : '—'}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-        </aside>
 
-        <section className="lg:col-span-3 space-y-4">
-          {!selectedPlan ? (
-            <div className="bg-white p-8 rounded-xl border text-center text-gray-500">
-              Выберите план слева
-            </div>
-          ) : (
-            <>
-              <div className="bg-white p-4 rounded-xl border">
-                <h2 className="text-lg font-bold">
-                  План на неделю от{' '}
-                  {new Date(selectedPlan.week_start_date).toLocaleDateString(
-                    'ru-RU'
-                  )}
-                </h2>
-              </div>
-
-              {selectedPlan.plan_data.days.map((day, di) => (
-                <div
-                  key={di}
-                  className="bg-white rounded-xl border overflow-hidden"
-                >
-                  <div className="bg-gray-50 px-4 py-2 border-b font-semibold">
-                    День {day.day_of_week}: {day.focus}
-                  </div>
-                  <div className="divide-y">
-                    {day.exercises.map((ex, ei) => (
-                      <div key={ei} className="p-4">
-                        <div className="flex justify-between items-start">
-                          <div>
-                            <div className="font-medium">
-                              {ex.exercise_name}
-                            </div>
-                            <div className="text-sm text-gray-600 mt-1">
-                              {ex.sets ?? '—'} подх. × {ex.reps ?? '—'}
-                              {ex.weight_kg ? ` · ${ex.weight_kg} кг` : ''}
-                              {ex.rest_sec ? ` · отдых ${ex.rest_sec}с` : ''}
-                            </div>
-                            {ex.intensity_note && (
-                              <div className="text-xs text-gray-500 mt-1 italic">
-                                {ex.intensity_note}
-                              </div>
-                            )}
-                          </div>
-                          <button
-                            onClick={() => {
-                              setCommentText('')
-                              const text = window.prompt(
-                                `Комментарий к «${ex.exercise_name}»:`
-                              )
-                              if (text) {
-                                postPlanComment(selectedPlan.id, {
-                                  comment_text: text,
-                                  exercise_variant_id: ex.exercise_variant_id,
-                                })
-                                  .then((c) => {
-                                    setComments((p) => [...p, c])
-                                    toast.success('Комментарий добавлен')
-                                  })
-                                  .catch(() => toast.error('Ошибка'))
-                              }
-                            }}
-                            className="text-xs text-blue-600 hover:underline"
-                          >
-                            💬 Комментировать
-                          </button>
+                  {trainingDays.map((day) => (
+                    <article key={day.day_of_week} className="card overflow-hidden">
+                      <div
+                        className={`flex items-center gap-3 bg-gradient-to-r px-5 py-3 text-white ${
+                          focusAccent[day.focus] ?? 'from-slate-500 to-slate-700'
+                        }`}
+                      >
+                        <span className="grid h-9 w-9 place-items-center rounded-xl bg-white/15 text-sm font-bold">
+                          {WEEKDAYS[day.day_of_week - 1]}
+                        </span>
+                        <div>
+                          <p className="font-display text-base font-bold">{day.focus}</p>
+                          <p className="text-xs text-white/80">
+                            {day.exercises.length} упражнений · {totalSets(day.exercises)} сетов
+                          </p>
                         </div>
                       </div>
-                    ))}
-                  </div>
-                </div>
-              ))}
+                      <ul className="divide-y divide-slate-100">
+                        {day.exercises.map((exercise, index) => {
+                          const rir = parseRir(exercise.intensity_note)
+                          return (
+                            <li key={`${exercise.exercise_variant_id}-${index}`} className="px-5 py-3.5">
+                              <div className="flex items-start gap-3">
+                                <span className="mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-slate-100 text-xs font-bold text-slate-500">
+                                  {index + 1}
+                                </span>
+                                <div className="min-w-0 flex-1">
+                                  <p className="font-semibold text-slate-900">{exercise.exercise_name}</p>
+                                  <div className="mt-1 flex flex-wrap gap-1.5">
+                                    <span className="chip">
+                                      {exercise.sets} × {exercise.reps}
+                                    </span>
+                                    {rir !== null ? <span className="chip">RIR {rir}</span> : null}
+                                    <span className="chip">{exercise.rest_sec} с отдых</span>
+                                    {exercise.weight_kg ? (
+                                      <span className="chip border-emerald-200 bg-emerald-50 text-emerald-700">
+                                        {exercise.weight_kg} кг
+                                      </span>
+                                    ) : null}
+                                  </div>
+                                  {exercise.rationale ? (
+                                    <p className="mt-1.5 text-xs leading-relaxed text-slate-500">
+                                      {exercise.rationale}
+                                    </p>
+                                  ) : null}
+                                  <button
+                                    type="button"
+                                    onClick={() => setCommentText(`По «${exercise.exercise_name}»: `)}
+                                    className="mt-1.5 text-xs font-semibold text-emerald-700 hover:underline"
+                                  >
+                                    Обсудить упражнение с тренером
+                                  </button>
+                                </div>
+                              </div>
+                            </li>
+                          )
+                        })}
+                      </ul>
+                    </article>
+                  ))}
 
-              <div className="bg-white p-4 rounded-xl border">
-                <h3 className="font-bold mb-3">💬 Общий комментарий к плану</h3>
-                <textarea
-                  value={commentText}
-                  onChange={(e) => setCommentText(e.target.value)}
-                  rows={3}
-                  className="w-full border rounded-lg p-2 text-sm mb-2"
-                  placeholder="Как прошло? Что было тяжело?"
-                />
-                <button
-                  onClick={() => handleAddComment()}
-                  disabled={!commentText.trim()}
-                  className="px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 disabled:opacity-50"
-                >
-                  Отправить тренеру
-                </button>
+                  <article className="card p-5">
+                    <h3 className="font-display text-base font-bold text-slate-900">Комментарий тренеру</h3>
+                    <p className="mt-1 text-sm text-slate-500">
+                      Как прошла тренировка? Что было тяжело — учтём при следующей генерации.
+                    </p>
+                    <textarea
+                      value={commentText}
+                      onChange={(event) => setCommentText(event.target.value)}
+                      rows={3}
+                      className="input mt-3 resize-none"
+                      placeholder="Например: тяжело дался жим лёжа, колено не беспокоило"
+                    />
+                    <div className="mt-3 flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => sendComment()}
+                        disabled={!commentText.trim() || isSending}
+                        className="btn-primary"
+                      >
+                        {isSending ? 'Отправляем…' : 'Отправить'}
+                      </button>
+                    </div>
 
-                {comments.length > 0 && (
-                  <div className="mt-4 pt-4 border-t">
-                    <h4 className="text-sm font-semibold mb-2">История:</h4>
-                    <ul className="space-y-2">
-                      {comments.map((c) => (
-                        <li
-                          key={c.id}
-                          className="text-sm border-l-2 border-gray-200 pl-2"
-                        >
-                          <div className="text-xs text-gray-500">
-                            {c.author_name} ·{' '}
-                            {new Date(c.created_at).toLocaleString('ru-RU')}
-                          </div>
-                          <div>{c.comment_text}</div>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-              </div>
-            </>
-          )}
-        </section>
-      </main>
+                    {comments.length > 0 ? (
+                      <div className="mt-5 border-t border-slate-100 pt-4">
+                        <p className="label">История комментариев</p>
+                        <ul className="space-y-3">
+                          {comments.map((comment) => (
+                            <li key={comment.id} className="rounded-xl bg-slate-50 p-3">
+                              <p className="text-xs font-semibold text-slate-700">
+                                {comment.author_name} · {formatDateTime(comment.created_at)}
+                              </p>
+                              <p className="mt-1 text-sm text-slate-600">{comment.comment_text}</p>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ) : null}
+                  </article>
+                </>
+              )}
+            </section>
+          </div>
+        )}
+      </AppShell>
+    </>
+  )
+}
+
+function Metric({
+  icon,
+  label,
+  value,
+}: {
+  icon: React.ReactNode
+  label: string
+  value: number
+}) {
+  return (
+    <div className="bg-white px-4 py-3">
+      <div className="flex items-center gap-1.5 text-slate-400">
+        {icon}
+        <span className="text-[11px] font-semibold uppercase tracking-wide">{label}</span>
+      </div>
+      <p className="mt-1 text-xl font-extrabold tabular-nums text-slate-900">{value}</p>
     </div>
   )
 }

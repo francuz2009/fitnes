@@ -15,6 +15,7 @@ from collections import defaultdict
 from sqlalchemy.orm import Session
 
 from app.models import Exercise, ExerciseVariantWeight, User
+from app.services.split_templates import DayFocus, muscle_groups_from_exercise
 
 logger = logging.getLogger(__name__)
 
@@ -23,6 +24,58 @@ CLIENT_CONTEXT_WEIGHT = 0.5
 # Максимум упражнений одного типа мышц в пуле для week/month плана.
 # Иначе 880 упражнений → 24K токенов → exceeds context size.
 DEFAULT_MAX_PER_MUSCLE = 8
+
+# Срез пула под фокус дня: день «Грудь + трицепс» не должен
+# видеть упражнения на ноги — иначе модель кладёт их в день по ошибке).
+FOCUS_GROUPS_WEIGHT = 1.6
+OTHER_GROUP_WEIGHT = 0.35
+
+
+def _group_of(exercise: Exercise) -> list[str]:
+    """
+    Gross-группы упражнения. Первая группа — главная мышца (1 сет в объёме).
+
+    primary_muscles содержит gross-группу первым элементом (см. group_exercises.py):
+    оно всегда доминирует, а secondary_muscles из контекста добавляют
+    0.5-группы для объёма.
+    """
+    context = exercise.variant_context or {}
+    groups = muscle_groups_from_exercise(
+        exercise.primary_muscles, context.get("secondary_muscles")
+    )
+    return groups or list(context.get("muscle_groups") or [])
+
+
+def _group_index(exercises: list[Exercise]) -> dict[int, list[str]]:
+    """Кэш главной группы: при 800+ упражнениях пересчёт на каждое сравнение
+    тормозит сортировку и диверсификацию."""
+    return {exercise.id: _group_of(exercise) for exercise in exercises}
+
+
+def _primary_group(cache: dict[int, list[str]], exercise: Exercise) -> str:
+    groups = cache.get(exercise.id)
+    if groups is None:
+        groups = _group_of(exercise)
+        cache[exercise.id] = groups
+    return groups[0] if groups else "_unknown"
+
+
+def _matches_day_focus(exercise: Exercise, focus: DayFocus) -> bool:
+    groups = set(_group_of(exercise))
+    return bool(groups & set(focus.required_groups))
+
+
+def _is_compound(exercise: Exercise) -> bool:
+    return str(exercise.movement_pattern or "").lower() in (
+        "squat", "hinge", "horizontal_push", "vertical_push",
+        "horizontal_pull", "vertical_pull", "lunge", "carry",
+    ) or str(exercise.movement_pattern or "").lower() == "compound"
+
+
+def _slot_kinds(day_focus: DayFocus) -> set[str]:
+    """Какие типы слотов (main/secondary/isolation) есть в дне.
+    Базовые упражнения в такой день получают бонус при равном скоре."""
+    return {slot.kind for slot in day_focus.slots}
 
 # ─── Синонимы фокусов → мышцы ────────────────────────────────────────────────
 
@@ -89,6 +142,7 @@ def _matches_focus(exercise: Exercise, focus: str) -> bool:
 def _diversify_by_muscle(
     scored: list[tuple[float, int, Exercise]],
     max_per_muscle: int = DEFAULT_MAX_PER_MUSCLE,
+    group_cache: dict[int, list[str]] | None = None,
 ) -> list[tuple[float, int, Exercise]]:
     """
     Оставляет не более max_per_muscle упражнений на каждый первичный тип мышц.
@@ -99,12 +153,11 @@ def _diversify_by_muscle(
     if not scored:
         return scored
 
+    cache = group_cache if group_cache is not None else _group_index([item[2] for item in scored])
     by_muscle: dict[str, list[tuple[float, int, Exercise]]] = defaultdict(list)
     for item in scored:
         _, _, ex = item
-        muscles = [m.lower() for m in (ex.primary_muscles or [])]
-        key = muscles[0] if muscles else "_unknown"
-        by_muscle[key].append(item)
+        by_muscle[_primary_group(cache, ex)].append(item)
 
     keep_ids: set[int] = set()
     for items in by_muscle.values():
@@ -120,6 +173,7 @@ def get_best_exercises_for_client(
     focus: str | None = None,
     limit: int | None = None,
     max_per_muscle: int = DEFAULT_MAX_PER_MUSCLE,
+    day_focus: DayFocus | None = None,
 ) -> tuple[list[dict], list[int]]:
     """
     Retrieval: выбирает лучший вариант упражнения для каждого канона.
@@ -136,7 +190,14 @@ def get_best_exercises_for_client(
     limitations = client.extracted_limitations or []
 
     # 1. Один запрос — все упражнения
-    all_exercises: list[Exercise] = db.query(Exercise).order_by(Exercise.id).all()
+    # Исключаем карантинные записи (битые названия / непроверенный AI-импорт):
+    # их смысл нельзя проверить, а разметка групп бывает ложной.
+    all_exercises: list[Exercise] = (
+        db.query(Exercise)
+        .filter(Exercise.plan_eligible.isnot(False))
+        .order_by(Exercise.id)
+        .all()
+    )
 
     # 2. Контексты
     context_keys: list[str] = []
@@ -224,6 +285,34 @@ def get_best_exercises_for_client(
             before, len(scored), max_per_muscle,
         )
 
+    # 7.5. Срез под фокус дня: упражнения нужных групп получают приоритет,
+    # остальные остаются в пуле внизу (для разнообразия и замены тренером),
+    # но не вытесняют профильные и не уходят в обрезку по limit.
+    if day_focus is not None:
+        required = set(day_focus.required_groups)
+        optional = set(day_focus.optional_groups)
+        wants_compound = "main" in _slot_kinds(day_focus)
+        rescored: list[tuple[float, int, Exercise]] = []
+        matching = 0
+        for score, canon_id, exercise in scored:
+            groups = set(_group_of(exercise))
+            if groups & required:
+                factor = FOCUS_GROUPS_WEIGHT
+                matching += 1
+            elif groups & optional:
+                factor = 1.0
+            else:
+                factor = OTHER_GROUP_WEIGHT
+            if wants_compound and _is_compound(exercise):
+                factor *= 1.1
+            rescored.append((score * factor, canon_id, exercise))
+        rescored.sort(key=lambda t: (-t[0], t[1]))
+        scored = rescored
+        logger.info(
+            "retrieval: day_focus=%s required=%s matching=%d pool=%d",
+            day_focus.key, sorted(required), matching, len(scored),
+        )
+
     # 8. Обрезка по limit
     if limit is not None and len(scored) > limit:
         logger.info(
@@ -244,8 +333,54 @@ def get_best_exercises_for_client(
             "movement_pattern": best.movement_pattern,
             "difficulty_level": best.difficulty_level,
             "contraindications": best.contraindications or [],
+            # Gross-группы: нужны промпту (подпись группы) и rule engine.
+            "muscle_groups": _group_of(best),
+            # Провенанс упражнения: планёр отдаёт приоритет проверенным записям.
+            "source": (best.variant_context or {}).get("source"),
+            "original_name_en": (best.variant_context or {}).get("original_name_en"),
         })
         retrieved_ids.append(best.id)
+
+    # 10. Гарантированное покрытие дня: даже если limit мал, в пуле должны быть
+    # упражнения на КАЖДУЮ обязательную группу дня — иначе агент не сможет
+    # выполнить скелет сплита (ТЗ 9: покрытие retrieval ≥ 90% профилей).
+    if day_focus is not None:
+        required = set(day_focus.required_groups)
+        present = set()
+        for item in allowed:
+            present.update(item["muscle_groups"])
+        missing = required - present
+        if missing:
+            covered = list(allowed)
+            covered_ids = set(retrieved_ids)
+            for group in missing:
+                candidate = next(
+                    (
+                        best for _, _, best in scored
+                        if best.id not in covered_ids and group in _group_of(best)
+                    ),
+                    None,
+                )
+                if candidate is not None:
+                    covered.append({
+                        "id": candidate.id,
+                        "name": candidate.name,
+                        "primary_muscles": candidate.primary_muscles,
+                        "equipment": candidate.equipment or [],
+                        "movement_pattern": candidate.movement_pattern,
+                        "difficulty_level": candidate.difficulty_level,
+                        "contraindications": candidate.contraindications or [],
+                        "muscle_groups": _group_of(candidate),
+                        "source": (candidate.variant_context or {}).get("source"),
+                        "original_name_en": (candidate.variant_context or {}).get("original_name_en"),
+                    })
+                    retrieved_ids.append(candidate.id)
+                    covered_ids.add(candidate.id)
+            allowed = covered
+            logger.warning(
+                "retrieval: day_focus=%s без покрытия групп %s — добавлены упражнения из пула",
+                day_focus.key, sorted(missing),
+            )
 
     logger.info(
         "retrieval: client_id=%s focus=%s canonicals=%d allowed=%d "

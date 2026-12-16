@@ -1,4 +1,29 @@
-fastapi==0.109.0
-uvicorn[standard]==0.27.0
-ollama==0.1.7
-pydantic==2.5.3
+# Зависимости бэкенда Fitness AI.
+# Версии зафиксированы по рабочему виртуальному окружению.
+
+# Web / API
+fastapi==0.166.0
+uvicorn[standard]==0.56.0
+python-multipart==0.0.34
+
+# Валидация и настройки
+pydantic==2.14.4
+pydantic-settings==2.16.4
+email-validator==2.0.0
+
+# База данных
+SQLAlchemy==2.1.10
+psycopg2-binary==2.9.13
+alembic==1.20.1
+
+# Аутентификация
+python-jose==3.5.0
+passlib==1.9.6
+bcrypt==5.1.0
+
+# Локальная LLM
+ollama==0.6.5
+tenacity==9.2.1
+
+# Тесты
+pytest==9.2.0

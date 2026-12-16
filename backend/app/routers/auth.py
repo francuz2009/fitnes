@@ -9,6 +9,18 @@ router = APIRouter(prefix="/api/auth", tags=["Auth"])
 
 @router.post("/register", response_model=TokenResponse)
 def register(user_in: UserRegister, db: Session = Depends(get_db)):
+    if user_in.role == "client":
+        if user_in.trainer_id is None:
+            raise HTTPException(status_code=400, detail="Выберите тренера")
+        trainer = db.query(User).filter(
+            User.id == user_in.trainer_id,
+            User.role == "trainer",
+        ).first()
+        if not trainer:
+            raise HTTPException(status_code=400, detail="Тренер не найден")
+    elif user_in.trainer_id is not None:
+        raise HTTPException(status_code=400, detail="trainer_id применим только для клиента")
+
     existing_user = db.query(User).filter(User.email == user_in.email).first()
     if existing_user:
         raise HTTPException(status_code=400, detail="Email уже зарегистрирован")

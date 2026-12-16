@@ -43,13 +43,20 @@ def get_last_performances_batch(
     if not variant_ids:
         return {}
 
+    # DISTINCT ON (variant_id) в PostgreSQL: БД отдаёт только последнюю запись
+    # на вариант вместо всей истории (раньше в Python тянулись все выполнения).
     logs = (
         db.query(ClientPerformanceLog)
         .filter(
             ClientPerformanceLog.client_id == client_id,
             ClientPerformanceLog.exercise_variant_id.in_(variant_ids),
         )
-        .order_by(desc(ClientPerformanceLog.performed_at))
+        .order_by(
+            ClientPerformanceLog.exercise_variant_id,
+            desc(ClientPerformanceLog.performed_at),
+            desc(ClientPerformanceLog.id),
+        )
+        .distinct(ClientPerformanceLog.exercise_variant_id)
         .all()
     )
 

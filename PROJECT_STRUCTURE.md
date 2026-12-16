@@ -1,164 +1,207 @@
-# 🏋️ Fitness AI Platform: Структура проекта и Архитектура
+# Fitness AI — структура проекта
 
-## 🎯 Главная идея проекта
+Платформа персональных тренировочных планов: **ИИ предлагает → база упражнений
+ограничивает → тренер утверждает → система учится на решениях тренера**.
 
-**ИИ предлагает → БД ограничивает → тренер утверждает → веса накапливаются.**
+- Бэкенд: Python 3.12, FastAPI, SQLAlchemy 2, PostgreSQL, Alembic, локальная LLM через Ollama.
+- Фронтенд: React 19, TypeScript, Vite, Tailwind CSS, React Router.
+- Архитектурные рамки и требования: [`backend/ТЗ.md`](backend/ТЗ.md).
 
-Четыре сигнала, отделяющие «LLM выдал что-то» от продукта:
+---
 
-1. `change_percentage` < 30% — доля правок тренера (в `plan_diff.py`).
-2. `retrieved_exercise_ids` + `prompt_hash` + `prompt_version` — воспроизводимость генерации.
-3. `ExerciseVariantWeight` с `client:<id>` — Flywheel: система учится на approve.
-4. `ClientPerformanceLog` — автоподстановка рабочих весов.
-
-## 📁 Общая структура репозитория
+## 1. Структура репозитория
 
 ```text
 fitnes/
-├── backend/                       # Python FastAPI бэкенд
+├── PROJECT_STRUCTURE.md        # этот документ
+├── EXERCISE_DB_ANALYSIS.md     # анализ открытых баз упражнений
+├── backend/                    # FastAPI-сервис
 │   ├── app/
-│   ├── alembic/
+│   │   ├── main.py             # сборка приложения: CORS, gzip, роутеры
+│   │   ├── database.py         # engine, SessionLocal, get_db
+│   │   ├── models.py           # ORM-модели (users, exercises, plans, версии…)
+│   │   ├── auth.py             # JWT, bcrypt, get_current_user
+│   │   ├── core/config.py      # настройки из .env
+│   │   ├── routers/            # HTTP-слой
+│   │   ├── schemas/            # Pydantic-схемы запросов и ответов
+│   │   └── services/           # бизнес-логика и ИИ-агент
+│   ├── alembic/                # миграции схемы БД
+│   ├── tests/                  # pytest
+│   ├── seed_from_free_exercise_db.py
+│   ├── requirements.txt
 │   ├── alembic.ini
-│   ├── .env
-│   ├── setup_db.py                # Только для локальной dev-среды (НЕ для миграций)
-│   ├── seed_exercises_advanced.py
-│   ├── create_admin.py
-│   └── recalculate_diff.py
-├── frontend/                      # React (Vite + TypeScript)
-│   ├── src/
-│   │   ├── api/
-│   │   ├── pages/
-│   │   └── App.tsx
-│   └── package.json
-└── PROJECT_STRUCTURE.md
+│   └── .env.example
+└── frontend/                   # SPA-клиент
+    ├── src/
+    │   ├── api/                # типизированный клиент REST API
+    │   ├── components/         # дизайн-система и общие компоненты
+    │   ├── lib/                # хуки и утилиты (даты, объёмы, справочники)
+    │   └── pages/              # экраны приложения
+    ├── tailwind.config.js
+    ├── vite.config.ts
+    └── .env.example
 ```
 
-## 📁 Backend — структура
+---
+
+## 2. Бэкенд
+
+### 2.1. Роутеры (`app/routers/`)
+
+| Модуль              | Назначение                                                                       |
+| ------------------- | -------------------------------------------------------------------------------- |
+| `auth.py`           | Регистрация (только клиент/тренер), вход, выдача JWT                             |
+| `users.py`          | Профиль клиента, фон извлечения ограничений из свободного текста                 |
+| `exercises.py`      | Каталог упражнений: список с поиском и пагинацией, создание                      |
+| `exercise_admin.py` | Карточка упражнения: `GET/PUT /api/exercises/{id}` для тренера/админа            |
+| `media.py`          | Медиа упражнений (ссылки, постеры, основное медиа)                               |
+| `trainers.py`       | Клиенты тренера, планы клиента, legacy-эндпоинт утверждения                      |
+| `admins.py`         | Назначение тренеров, удаление клиентов                                           |
+| `plans.py`          | Генерация планов, статус задач, чтение, правки, утверждение, версии, комментарии |
+| `workouts.py`       | Разовые тренировки, сохранение выполнения и весов                                |
+| `public.py`         | Публичный список тренеров для регистрации                                        |
+
+### 2.2. Сервисы (`app/services/`)
+
+**Генерация плана**
+
+| Модуль               | Роль                                                                                             |
+| -------------------- | ------------------------------------------------------------------------------------------------ |
+| `plan_service.py`    | Задачи генерации: неделя (4 недели мезоцикла), сборка плана по программе, TTL задач              |
+| `slot_catalog.py`    | Целевая программа недели: слоты `Фулбади 3 дня` (упражнение, сеты, повторения, RIR, темп, отдых) |
+| `split_templates.py` | Справочник групп мышц и схем сплитов, объёмы по уровню                                           |
+| `slot_planner.py`    | Детерминированная раскладка пула по слотам (если программа не задана)                            |
+| `retrieval.py`       | Отбор упражнений под скелет дня/недели, карантин непригодных записей                             |
+| `similarity.py`      | Семантика «ролей» и совпадение упражнений со слотом                                              |
+| `rule_engine.py`     | Валидация черновика: дни, противопоказания, дубли, фокус, объём                                  |
+| `weight_updater.py`  | Flywheel весов и правила объёма на мышцу                                                         |
+
+**Агент и профиль**
+
+| Модуль                 | Роль                                                          |
+| ---------------------- | ------------------------------------------------------------- |
+| `agent/prompts.py`     | Системный промпт, скелет сплита, few-shot, бюджет контекста   |
+| `agent/llm_client.py`  | Вызов Ollama со structured output, ретраи, опции под контекст |
+| `agent/parse_notes.py` | Извлечение ограничений из свободного текста                   |
+| `profile_service.py`   | Фоновая задача извлечения ограничений                         |
+| `name_normalizer.py`   | Нормализация и перевод названий упражнений                    |
+
+**Аудит и данные**
+
+`plan_edit_service.py` (правки упражнений), `plan_version_service.py` (append-only
+версии), `plan_diff.py` (KPI правок), `audit_service.py` (дифф черновик/итог),
+`comment_service.py` (комментарии и контекст для следующих генераций),
+`exercise_enricher.py` (обогащение каталога при утверждении),
+`media_service.py` (медиа), `performance_service.py` (история выполнения).
+
+### 2.3. Схема данных
+
+`users`, `exercises`, `exercise_media`, `exercise_variant_weights`,
+`weekly_plans`, `plan_versions`, `plan_generation_logs`, `plan_comments`,
+`client_performance_logs`.
+
+Поля, важные для генерации:
+
+- `exercises.plan_eligible` / `plan_excluded_reason` — карантин записей,
+  смысл которых нельзя проверить (битые названия, неподтверждённый AI-импорт);
+- `exercises.variant_context` — группы мышц, EN-оригинал, источник, провенанс;
+- `weekly_plans.mesocycle_week`, `phase`, `tempo` — место недели в 4-недельном блоке.
+
+### 2.4. Модель генерации
+
+1. **Скелет** — 3 тренировки в неделю (Пн/Ср/Пт), остальные дни отдых.
+2. **Слоты программы** — каждый день содержит фиксированный набор движений
+   (базовое + изоляция) с параметрами: 2–3 подхода, диапазон повторений,
+   RIR, темп, отдых. Подбор упражнения — по смыслу: группа мышц + паттерн
+   - ключевые слова + инвентарь.
+3. **Параметры мезоцикла** — неделя 1 калибровка (RIR 3), недели 2–4
+   прогрессия (RIR 2).
+4. **Rule engine** — предупреждения тренеру, не блокировка: покрытие групп
+   дня, минимальный объём, семантические дубли, уровень, противопоказания.
+5. **Утверждение** — версия плана, дифф с черновиком, flywheel весов,
+   обогащение каталога.
+
+### 2.5. Запуск
+
+```bash
+cd backend
+python -m venv venv && venv\Scripts\activate
+pip install -r requirements.txt
+copy .env.example .env
+alembic upgrade head
+uvicorn app.main:app --reload
+```
+
+Тесты: `python -m pytest`. Миграции: `alembic upgrade head`.
+
+---
+
+## 3. Фронтенд
+
+### 3.1. Маршруты
+
+| Путь                                       | Роль           | Экран                                  |
+| ------------------------------------------ | -------------- | -------------------------------------- |
+| `/`                                        | —              | Вход и регистрация                     |
+| `/dashboard`                               | все            | Переадресация по роли                  |
+| `/dashboard/admin`                         | admin          | Клиенты и тренеры, переназначение      |
+| `/dashboard/trainer`                       | trainer, admin | Клиенты, планы, библиотека упражнений  |
+| `/dashboard/trainer/plans/:planId`         | trainer, admin | Редактор недельного плана              |
+| `/dashboard/trainer/exercises/:exerciseId` | trainer, admin | Карточка упражнения (`new` — создание) |
+| `/dashboard/client`                        | client         | Утверждённый план и комментарии        |
+
+### 3.2. Структура `src/`
 
 ```text
-app/
-├── main.py                        # FastAPI, CORS, подключение роутеров
-├── database.py                    # SQLAlchemy Engine, get_db, get_db_session
-├── models.py                      # ORM модели (9 таблиц, см. раздел «База данных»)
-├── auth.py                        # JWT, хэширование, get_current_user
-│
-├── core/
-│   └── config.py                  # Settings: db_*, secret_key, main_model,
-│                                  # fast_model, plan_num_ctx=4096,
-│                                  # plan_num_predict=1500, llm_provider
-│
-├── services/                      # БИЗНЕС-ЛОГИКА
-│   ├── agent/
-│   │   ├── prompts.py             # PROMPT_VERSION, EXTRACTION_PROMPT_VERSION,
-│   │   │                          # PLAN_SYSTEM_PROMPT, FEW_SHOT_EXAMPLE,
-│   │   │                          # build_plan_prompt (previous_comments),
-│   │   │                          # build_workout_prompt, build_extraction_prompt,
-│   │   │                          # _linearize_exercises
-│   │   ├── llm_client.py          # structured_chat(prompt, model_cls, ...)
-│   │   │                          # constrained decoding через format=JSON Schema,
-│   │   │                          # tenacity-ретраи, _flatten_schema для $ref,
-│   │   │                          # PLAN_OPTIONS и EXTRACTION_OPTIONS
-│   │   └── parse_notes.py         # extract_limitations_from_text → list[str]
-│   │
-│   ├── retrieval.py               # get_best_exercises_for_client(client, db, focus=None)
-│   │                              # → (allowed, retrieved_ids)
-│   │                              # 3 контекста: level:, limitation:, client: (×0.5)
-│   │
-│   ├── rule_engine.py             # run_rule_engine, run_workout_rule_engine
-│   │                              # дни, противопоказания (fuzzy), дубли,
-│   │                              # риск перетренированности
-│   │
-│   ├── weight_updater.py          # on_plan_approved (kept/added +1.0, replaced -0.5),
-│   │                              # update_weight_for_client, on_client_negative_feedback
-│   │                              # _bump_weight: clamp at 0, не коммитит
-│   │
-│   ├── plan_diff.py               # compute_diff → change_percentage (KPI < 30%)
-│   │
-│   ├── audit_service.py           # finalize_plan_audit → approved_data + diff_stats
-│   │
-│   ├── profile_service.py         # Асинхронное извлечение ограничений из free_text
-│   │
-│   ├── performance_service.py     # get_last_performance, get_last_performances_batch,
-│   │                              # save_performance(..., commit=False)
-│   │
-│   ├── comment_service.py         # create_comment, get_plan_comments,
-│   │                              # get_recent_client_comments_for_prompt
-│   │                              # (ТЗ 3.5: комментарии в контекст следующей генерации)
-│   │
-│   ├── plan_edit_service.py       # Атомарное редактирование:
-│   │                              # update_exercise, delete_exercise,
-│   │                              # replace_exercise, add_exercise
-│   │                              # Только для status in ('draft_ai', 'edited')
-│   │
-│   ├── plan_version_service.py    # Append-only история (ТЗ 3.4):
-│   │                              # snapshot(plan, ..., change_source, ...),
-│   │                              # list_versions, get_version_detail,
-│   │                              # revert_to → новая версия, не удаление
-│   │
-│   ├── plan_service.py            # generate_plan_task (week):
-│   │                              #   Retrieval → batch веса → LLM (structured) →
-│   │                              #   Rule Engine → save + snapshot('generated')
-│   │                              # generate_single_plan_task (single):
-│   │                              #   generate_single_workout → _single_to_weekly →
-│   │                              #   save + snapshot('generated')
-│   │                              # generate_month_plan_task (month, 4 недели):
-│   │                              #   цикл по 4 неделям с offset week_start_date
-│   │                              # + in-memory generation_tasks с TTL=5 мин
-│   │                              # + cleanup_old_tasks
-│   │                              # Все три принимают initiated_by_user_id
-│   │
-│   └── workout_builder_service.py # generate_single_workout → (draft, metadata)
-│                                  # metadata: prompt_hash, prompt_version,
-│                                  # retrieved_ids, model, warnings
-│
-├── routers/                       # HTTP-логика (валидация, проверка прав)
-│   ├── auth.py                    # POST /api/auth/register, /api/auth/login
-│   ├── users.py                   # GET/PUT /api/users/profile
-│   │                              # PUT очищает additional_sport_* при sport=null
-│   ├── exercises.py               # GET/POST /api/exercises
-│   ├── trainers.py                # GET /api/trainer/clients,
-│   │                              # GET /api/trainer/clients/{id}/plans
-│   ├── admins.py                  # управление клиентами (reassign, delete)
-│   ├── plans.py                   # Генерация:
-│   │                              #   POST /generate (single|week|month)
-│   │                              #   POST /generate_draft (legacy week)
-│   │                              #   GET /tasks/{id}
-│   │                              # Чтение и approve:
-│   │                              #   GET /{id} (client видит только approved)
-│   │                              #   PUT /{id} (bulk, snapshot 'edited')
-│   │                              #   POST /{id}/approve (snapshot 'approved')
-│   │                              #   GET /{id}/audit-log (с initiated_by_name)
-│   │                              # Атомарное редактирование:
-│   │                              #   PATCH /{id}/days/{d}/exercises/{e}
-│   │                              #   DELETE /{id}/days/{d}/exercises/{e}
-│   │                              #   POST /{id}/days/{d}/exercises/{e}/replace
-│   │                              #   POST /{id}/days/{d}/exercises
-│   │                              # Комментарии (ТЗ 3.5):
-│   │                              #   POST /{id}/comments
-│   │                              #   GET /{id}/comments
-│   │                              # История версий (ТЗ 3.4):
-│   │                              #   GET /{id}/versions
-│   │                              #   GET /{id}/versions/{version_id}
-│   │                              #   POST /{id}/revert/{version_id}
-│   ├── workouts.py                # POST /generate_single,
-│   │                              # POST /sessions/{id}/approve
-│   └── public.py                  # GET /api/trainers (публичный список)
-│
-└── schemas/                       # Pydantic-модели
-    ├── __init__.py                # Barrel export
-    ├── auth.py                    # UserRegister, UserLogin, TokenResponse
-    ├── users.py                   # UserProfile, UserProfileUpdate (валидатор sport),
-    │                              # ClientResponse, NotesInsight
-    ├── exercises.py               # ExerciseCreate, ExerciseResponse
-    ├── plans.py                   # Базовые: WeeklyPlanDraft, TrainingDay,
-    │                              #   PlannedExercise, SingleWorkoutDraft,
-    │                              #   SingleWorkoutRequest, WorkoutPlan,
-    │                              #   WorkoutTemplate*
-    │                              # Периоды: PlanPeriod, GeneratePlanRequest
-    │                              # Редактирование: ExerciseUpdateRequest,
-    │                              #   ExerciseReplaceRequest, ExerciseAddRequest
-    │                              # Комментарии: PlanCommentCreate, PlanCommentResponse
-    │                              # Версии: PlanVersionSummary, PlanVersionDetail,
-    │                              #   RevertResponse
-    └── trainers.py                # AssignWorkoutRequest
+src/
+├── api/            # axios-клиент, типы, методы по доменам
+├── components/
+│   ├── AppShell.tsx   # каркас, модальное окно, пустое состояние, спиннер
+│   ├── Toast.tsx      # уведомления и inline-алерты
+│   ├── useToast.ts    # хук уведомлений со стабильными колбэками
+│   └── icons.tsx      # иконки
+├── lib/
+│   ├── content.ts     # русские подписи мышц, инвентаря, паттернов, уровней
+│   ├── plan.ts        # объёмы, статусы, разбор RIR и темпа
+│   ├── time.ts        # разбор дат сервера без зоны
+│   └── usePlan.ts     # загрузка плана с версиями и комментариями
+├── pages/          # экраны
+├── App.tsx         # маршруты, lazy-загрузка, защита по ролям
+└── index.css       # дизайн-токены и компонентные классы
 ```
+
+### 3.3. Дизайн-система
+
+- палитра: slate для нейтрального, emerald — основной бренд-цвет;
+- типографика: Manrope для заголовков, Inter для текста;
+- компонентные классы в `index.css`: `card`, `btn-*`, `input`, `chip`, `badge-*`;
+- адаптивность от 320 px, модалки-шторки на мобильных;
+- доступность: видимый focus-ring, `aria-live` у тостов, `aria-modal` у модалок,
+  уважение `prefers-reduced-motion`.
+
+### 3.4. Запуск
+
+```bash
+cd frontend
+npm install
+copy .env.example .env          # VITE_API_URL
+npm run dev                     # http://localhost:5173
+npm run build && npm run lint
+```
+
+`CORS_ORIGINS` на бэкенде должен включать источник фронтенда.
+
+---
+
+## 4. Соответствие требованиям ТЗ
+
+| Пункт                                     | Где реализовано                                         |
+| ----------------------------------------- | ------------------------------------------------------- |
+| 3.1 Профиль и жёсткое число тренировок    | `users.py`, `slot_catalog.py`                           |
+| 3.3 Черновик от ИИ и скелет плана         | `plan_service.py`, `slot_catalog.py`, `rule_engine.py`  |
+| 3.4 Версии и откат                        | `plan_version_service.py`, вкладка «История»            |
+| 3.5 Комментарии и их влияние на генерацию | `comment_service.py`                                    |
+| 3.6–3.7 Каталог и медиа                   | `exercises.py`, `media.py`                              |
+| 5.1 Локальная LLM                         | `agent/llm_client.py` (Ollama)                          |
+| 5.2 Контекст 4–6K токенов                 | `agent/prompts.py` (`MAX_PROMPT_CHARS`), `PLAN_OPTIONS` |
+| 9 Покрытие retrieval                      | `retrieval.py`, правило объёма                          |
