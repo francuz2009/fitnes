@@ -19,7 +19,9 @@ from app.schemas.plans import (
     PlanVersionDetail,
     PlanVersionSummary,
     RevertResponse,
+    RegenerateDayRequest,
 )
+from app.services.plan_day_service import regenerate_day_in_plan
 from app.services import plan_edit_service, plan_version_service
 from app.services.audit_service import finalize_plan_audit
 from app.services.comment_service import create_comment, get_plan_comments
@@ -198,24 +200,22 @@ def get_my_plans(
     """
     if current_user.role != "client":
         raise HTTPException(status_code=403, detail="Доступно только клиентам")
-
-    plans = (
-        db.query(WeeklyPlan)
-        .filter(
-            WeeklyPlan.client_id == current_user.id,
-            WeeklyPlan.status == "approved",
-        )
-        .order_by(WeeklyPlan.week_start_date.desc(), WeeklyPlan.id.desc())
-        .all()
-    )
+    plans = db.query(WeeklyPlan).filter(
+        WeeklyPlan.client_id == current_user.id,
+        WeeklyPlan.status == "approved",
+    ).order_by(WeeklyPlan.week_start_date.desc()).all()
     return [
         {
             "id": p.id,
-            "week_start_date": p.week_start_date.isoformat() if p.week_start_date else None,
+            "week_start_date": p.week_start_date,
             "status": p.status,
             "ai_model_version": p.ai_model_version,
-            "created_at": p.created_at.isoformat() if p.created_at else None,
-            "approved_at": p.approved_at.isoformat() if p.approved_at else None,
+            "created_at": p.created_at,
+            "approved_at": p.approved_at,
+            # NEW:
+            "mesocycle_id": p.mesocycle_id,
+            "mesocycle_week": p.mesocycle_week,
+            "phase": p.phase,
         }
         for p in plans
     ]
@@ -249,6 +249,9 @@ def get_plan_details(
         "plan_data": plan.plan_data,
         "created_at": plan.created_at,
         "approved_at": plan.approved_at,
+        "mesocycle_id": plan.mesocycle_id,
+        "mesocycle_week": plan.mesocycle_week,
+        "phase": plan.phase,
     }
 
 
@@ -607,3 +610,34 @@ def revert_plan_to_version(
         "new_version_number": new_version.version_number,
         "reverted_to_version_number": new_version.version_number,
     }
+
+
+@router.post("/{plan_id}/days/{day_index}/regenerate")
+def regenerate_day_endpoint(
+    plan_id: int,
+    day_index: int,
+    data: RegenerateDayRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Перегенерировать ОДИН день плана через LLM.
+    Синхронно — ждёт 15–30 сек. Возвращает обновлённый plan_data.
+    """
+    if current_user.role not in ["trainer", "admin"]:
+        raise HTTPException(status_code=403, detail="Доступ запрещен")
+    try:
+        return regenerate_day_in_plan(
+            plan_id, day_index, data.feedback, current_user.id, db,
+        )
+    except LookupError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.exception("regenerate_day failed plan_id=%s", plan_id)
+        raise HTTPException(
+            status_code=500, detail=f"{type(e).__name__}: {e}",
+        )

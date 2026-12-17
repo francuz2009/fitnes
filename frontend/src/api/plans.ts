@@ -13,6 +13,7 @@ import type {
   PlanSummary,
   PlanVersionDetail,
   PlanVersionSummary,
+  RegenerateDayRequest,
   RevertResponse,
   TaskStatus,
   WeeklyPlanDraft,
@@ -185,6 +186,18 @@ export async function getPlanAuditLog(
 ): Promise<AuditLogEntry[]> {
   const { data } = await api.get<AuditLogEntry[]>(
     `/api/plans/${planId}/audit-log`
+  )
+  return data
+}
+
+export async function regenerateDay(
+  planId: number,
+  dayIndex: number,
+  feedback: string | null
+): Promise<WeeklyPlanDraft> {
+  const { data } = await api.post<WeeklyPlanDraft>(
+    `/api/plans/${planId}/days/${dayIndex}/regenerate`,
+    { feedback } as RegenerateDayRequest
   )
   return data
 }

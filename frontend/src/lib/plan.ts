@@ -1,4 +1,4 @@
-import type { PlanFull, PlannedExercise, PlanStatus } from '../api'
+import type { PlanFull, PlannedExercise, PlanStatus, PlanSummary } from '../api'
 export { formatDate, formatDateTime, parseServerDate } from './time'
 
 export const WEEKDAYS = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс']
@@ -65,4 +65,41 @@ export function parseRir(note: string | null | undefined): number | null {
 export function parseTempo(note: string | null | undefined): string | null {
   const match = /темп\s*([0-9\-Xx]+)/i.exec(note ?? '')
   return match ? match[1] : null
+}
+
+export interface MesocycleGroup {
+  mesocycleId: string | null
+  weeks: PlanSummary[]
+  weeksTotal: number
+  weeksDone: number
+}
+
+export function groupPlansByMesocycle(plans: PlanSummary[]): MesocycleGroup[] {
+  const groups = new Map<string | null, PlanSummary[]>()
+  for (const plan of plans) {
+    const key = plan.mesocycle_id ?? null
+    if (!groups.has(key)) groups.set(key, [])
+    groups.get(key)!.push(plan)
+  }
+
+  const result: MesocycleGroup[] = []
+  for (const [mesocycleId, weeks] of groups) {
+    weeks.sort((a, b) => a.week_start_date.localeCompare(b.week_start_date))
+    const weeksDone = weeks.filter((w) => w.status === 'approved').length
+    result.push({
+      mesocycleId,
+      weeks,
+      weeksTotal: weeks.length,
+      weeksDone,
+    })
+  }
+
+  // Сортировка: сначала мезоциклы с более новыми неделями
+  result.sort((a, b) => {
+    const aDate = a.weeks[a.weeks.length - 1]?.week_start_date ?? ''
+    const bDate = b.weeks[b.weeks.length - 1]?.week_start_date ?? ''
+    return bDate.localeCompare(aDate)
+  })
+
+  return result
 }

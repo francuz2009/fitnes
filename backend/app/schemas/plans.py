@@ -257,3 +257,21 @@ class RevertResponse(BaseModel):
     new_version_id: int
     new_version_number: int
     reverted_to_version_number: int
+
+class PlanSummary(BaseModel):
+    id: int
+    week_start_date: str
+    status: str
+    ai_model_version: str
+    created_at: str
+    approved_at: str | None
+    mesocycle_id: str | None = None
+    mesocycle_week: int | None = None
+    phase: str | None = None
+    model_config = {"from_attributes": True}
+
+class RegenerateDayRequest(BaseModel):
+    feedback: str | None = Field(
+        default=None, max_length=2000,
+        description="Что изменить в дне (опционально). Пусто — альтернативный вариант.",
+    )
