@@ -22,6 +22,7 @@ export {
   getPlanVersion,
   revertPlanToVersion,
   getPlanAuditLog,
+  regenerateDay,
 } from './plans'
 
 export {
@@ -40,3 +41,4 @@ export {
   deleteExerciseMedia,
   setPrimaryExerciseMedia,
 } from './resources'
+export { logClientWorkout, getMySessions } from './workouts'

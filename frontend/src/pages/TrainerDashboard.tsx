@@ -27,6 +27,8 @@ import {
 } from '../components/icons'
 import { formatDate, statusMeta } from '../lib/plan'
 import { levelLabel, muscleLabel } from '../lib/content'
+import { groupPlansByMesocycle } from '../lib/plan'
+import { MesocycleGroup } from '../components/MesocycleGroup'
 
 const EXERCISES_PAGE_SIZE = 60
 
@@ -45,7 +47,9 @@ export default function TrainerDashboard() {
   const [plansLoading, setPlansLoading] = useState(false)
 
   const [generateFor, setGenerateFor] = useState<Client | null>(null)
-  const [generatingClientId, setGeneratingClientId] = useState<number | null>(null)
+  const [generatingClientId, setGeneratingClientId] = useState<number | null>(
+    null
+  )
 
   const [exercises, setExercises] = useState<Exercise[]>([])
   const [exercisesLoading, setExercisesLoading] = useState(false)
@@ -109,7 +113,8 @@ export default function TrainerDashboard() {
     if (!query) return clients
     return clients.filter(
       (client) =>
-        client.full_name.toLowerCase().includes(query) || client.email.toLowerCase().includes(query)
+        client.full_name.toLowerCase().includes(query) ||
+        client.email.toLowerCase().includes(query)
     )
   }, [clients, search])
 
@@ -119,11 +124,15 @@ export default function TrainerDashboard() {
     return exercises.filter(
       (exercise) =>
         exercise.name.toLowerCase().includes(query) ||
-        exercise.primary_muscles.some((muscle) => muscle.toLowerCase().includes(query))
+        exercise.primary_muscles.some((muscle) =>
+          muscle.toLowerCase().includes(query)
+        )
     )
   }, [exercises, exerciseQuery])
 
-  const activeClients = clients.filter((client) => client.weekly_sessions).length
+  const activeClients = clients.filter(
+    (client) => client.weekly_sessions
+  ).length
 
   const openPlans = async (clientId: number) => {
     if (expandedClient === clientId) {
@@ -153,7 +162,10 @@ export default function TrainerDashboard() {
     setGenerateFor(null)
     setGeneratingClientId(client.id)
     try {
-      const { task_id } = await generatePlan({ client_id: client.id, ...payload })
+      const { task_id } = await generatePlan({
+        client_id: client.id,
+        ...payload,
+      })
       toast.info(
         payload.period === 'month'
           ? 'Месячный план (4 недели) готовится: следите за прогрессом.'
@@ -169,7 +181,11 @@ export default function TrainerDashboard() {
             window.clearInterval(timer)
             setGeneratingClientId(null)
             const count = status.plan_ids?.length ?? 1
-            toast.success(count > 1 ? `Готово: ${count} недели плана` : 'План успешно создан')
+            toast.success(
+              count > 1
+                ? `Готово: ${count} недели плана`
+                : 'План успешно создан'
+            )
             if (expandedClient === client.id) await openPlans(client.id)
           } else if (status.status === 'failed') {
             window.clearInterval(timer)
@@ -232,7 +248,12 @@ export default function TrainerDashboard() {
         <ToastStack messages={toasts} onDismiss={toast.dismiss} />
 
         <div className="mb-6 grid gap-3 sm:grid-cols-3">
-          <StatCard icon={<IconUsers size={18} />} label="Клиенты" value={clients.length} tone="emerald" />
+          <StatCard
+            icon={<IconUsers size={18} />}
+            label="Клиенты"
+            value={clients.length}
+            tone="emerald"
+          />
           <StatCard
             icon={<IconCalendar size={18} />}
             label="С активной программой"
@@ -260,7 +281,9 @@ export default function TrainerDashboard() {
                 type="button"
                 onClick={() => setTab(id)}
                 className={`flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold transition ${
-                  tab === id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'
+                  tab === id
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-500 hover:text-slate-700'
                 }`}
               >
                 <Icon size={15} />
@@ -270,13 +293,20 @@ export default function TrainerDashboard() {
           </div>
 
           <div className="relative sm:ml-auto sm:w-72">
-            <IconSearch size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+            <IconSearch
+              size={16}
+              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+            />
             <input
               className="input pl-9"
-              placeholder={tab === 'clients' ? 'Поиск клиента…' : 'Поиск упражнения…'}
+              placeholder={
+                tab === 'clients' ? 'Поиск клиента…' : 'Поиск упражнения…'
+              }
               value={tab === 'clients' ? search : exerciseQuery}
               onChange={(event) =>
-                tab === 'clients' ? setSearch(event.target.value) : setExerciseQuery(event.target.value)
+                tab === 'clients'
+                  ? setSearch(event.target.value)
+                  : setExerciseQuery(event.target.value)
               }
             />
           </div>
@@ -307,12 +337,18 @@ export default function TrainerDashboard() {
                       <p className="truncate font-display text-base font-bold text-slate-900">
                         {client.full_name}
                       </p>
-                      <p className="truncate text-xs text-slate-500">{client.email}</p>
+                      <p className="truncate text-xs text-slate-500">
+                        {client.email}
+                      </p>
                       <div className="mt-2 flex flex-wrap gap-1.5">
                         <span className="chip">
-                          {client.fitness_level ? levelLabel(client.fitness_level) : 'Уровень не указан'}
+                          {client.fitness_level
+                            ? levelLabel(client.fitness_level)
+                            : 'Уровень не указан'}
                         </span>
-                        <span className="chip">{client.weekly_sessions ?? '—'} трен./нед.</span>
+                        <span className="chip">
+                          {client.weekly_sessions ?? '—'} трен./нед.
+                        </span>
                         {(client.extracted_limitations?.length ?? 0) > 0 ? (
                           <span className="chip border-amber-200 bg-amber-50 text-amber-700">
                             {client.extracted_limitations?.length} огранич.
@@ -323,7 +359,11 @@ export default function TrainerDashboard() {
                   </div>
 
                   <div className="flex gap-2 border-t border-slate-100 px-5 py-3">
-                    <button type="button" onClick={() => openPlans(client.id)} className="btn-secondary btn-sm flex-1">
+                    <button
+                      type="button"
+                      onClick={() => openPlans(client.id)}
+                      className="btn-secondary btn-sm flex-1"
+                    >
                       <IconClipboard size={14} />
                       Планы
                     </button>
@@ -334,7 +374,9 @@ export default function TrainerDashboard() {
                       className="btn-primary btn-sm flex-1"
                     >
                       <IconSparkles size={14} />
-                      {generatingClientId === client.id ? 'Генерация…' : 'Сгенерировать'}
+                      {generatingClientId === client.id
+                        ? 'Генерация…'
+                        : 'Сгенерировать'}
                     </button>
                   </div>
 
@@ -344,37 +386,21 @@ export default function TrainerDashboard() {
                         <Spinner label="Загружаем планы…" />
                       ) : plans.length === 0 ? (
                         <p className="text-sm text-slate-500">
-                          Планов нет — нажмите «Сгенерировать», чтобы создать первый черновик.
+                          Планов нет — нажмите «Сгенерировать», чтобы создать
+                          первый черновик.
                         </p>
                       ) : (
-                        <ul className="space-y-2">
-                          {plans.map((plan) => {
-                            const status = statusMeta(plan.status)
-                            return (
-                              <li key={plan.id}>
-                                <button
-                                  type="button"
-                                  onClick={() => navigate(`/dashboard/trainer/plans/${plan.id}`)}
-                                  className="group flex w-full items-center gap-3 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-left transition hover:border-emerald-300 hover:shadow-sm"
-                                >
-                                  <span className="min-w-0 flex-1">
-                                    <span className="block text-sm font-semibold text-slate-800">
-                                      Неделя от {formatDate(plan.week_start_date)}
-                                    </span>
-                                    <span className="block text-xs text-slate-500">
-                                      #{plan.id} · {plan.ai_model_version}
-                                    </span>
-                                  </span>
-                                  <span className={status.className}>{status.label}</span>
-                                  <IconChevronRight
-                                    size={16}
-                                    className="text-slate-300 transition group-hover:text-emerald-500"
-                                  />
-                                </button>
-                              </li>
-                            )
-                          })}
-                        </ul>
+                        <div className="space-y-2">
+                          {groupPlansByMesocycle(plans).map((group, idx) => (
+                            <MesocycleGroup
+                              key={group.mesocycleId ?? `single-${idx}`}
+                              weeks={group.weeks}
+                              onOpen={(plan) =>
+                                navigate(`/dashboard/trainer/plans/${plan.id}`)
+                              }
+                            />
+                          ))}
+                        </div>
                       )}
                     </div>
                   ) : null}
@@ -390,13 +416,20 @@ export default function TrainerDashboard() {
               <EmptyState
                 title="Не удалось загрузить каталог"
                 action={
-                  <button type="button" className="btn-secondary btn-sm" onClick={() => setExercisesError(false)}>
+                  <button
+                    type="button"
+                    className="btn-secondary btn-sm"
+                    onClick={() => setExercisesError(false)}
+                  >
                     Повторить
                   </button>
                 }
               />
             ) : visibleExercises.length === 0 ? (
-              <EmptyState title="Ничего не найдено" description="Попробуйте другой запрос." />
+              <EmptyState
+                title="Ничего не найдено"
+                description="Попробуйте другой запрос."
+              />
             ) : (
               <>
                 <div className="flex justify-end">
@@ -417,10 +450,16 @@ export default function TrainerDashboard() {
                     >
                       <button
                         type="button"
-                        onClick={() => navigate(`/dashboard/trainer/exercises/${exercise.id}`)}
+                        onClick={() =>
+                          navigate(
+                            `/dashboard/trainer/exercises/${exercise.id}`
+                          )
+                        }
                         className="text-left"
                       >
-                        <p className="font-semibold text-slate-900 group-hover:text-emerald-700">{exercise.name}</p>
+                        <p className="font-semibold text-slate-900 group-hover:text-emerald-700">
+                          {exercise.name}
+                        </p>
                       </button>
                       <div className="mt-2 flex flex-wrap gap-1.5">
                         {exercise.primary_muscles.slice(0, 3).map((muscle) => (
@@ -435,11 +474,17 @@ export default function TrainerDashboard() {
                         ) : null}
                       </div>
                       {exercise.equipment.length > 0 ? (
-                        <p className="mt-2 text-xs text-slate-500">{exercise.equipment.join(' · ')}</p>
+                        <p className="mt-2 text-xs text-slate-500">
+                          {exercise.equipment.join(' · ')}
+                        </p>
                       ) : null}
                       <button
                         type="button"
-                        onClick={() => navigate(`/dashboard/trainer/exercises/${exercise.id}`)}
+                        onClick={() =>
+                          navigate(
+                            `/dashboard/trainer/exercises/${exercise.id}`
+                          )
+                        }
                         className="btn-secondary btn-sm mt-3 self-start"
                       >
                         <IconPencil size={13} />
@@ -450,7 +495,12 @@ export default function TrainerDashboard() {
                 </div>
                 {hasMoreExercises && !exerciseQuery ? (
                   <div className="text-center">
-                    <button type="button" className="btn-secondary" onClick={loadMoreExercises} disabled={exercisesLoading}>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={loadMoreExercises}
+                      disabled={exercisesLoading}
+                    >
                       {exercisesLoading ? 'Загрузка…' : 'Показать ещё'}
                     </button>
                   </div>
@@ -488,7 +538,11 @@ function StatCard({
   }
   return (
     <div className="card flex items-center gap-3 p-4">
-      <span className={`grid h-10 w-10 place-items-center rounded-xl ${tones[tone]}`}>{icon}</span>
+      <span
+        className={`grid h-10 w-10 place-items-center rounded-xl ${tones[tone]}`}
+      >
+        {icon}
+      </span>
       <div>
         <p className="stat-label">{label}</p>
         <p className="stat-value">{value}</p>
@@ -526,7 +580,9 @@ function GeneratePlanDialog({
   const [focus, setFocus] = useState('full_body')
   const [exerciseCount, setExerciseCount] = useState(5)
   const [duration, setDuration] = useState<number | undefined>(undefined)
-  const [weeklySessions, setWeeklySessions] = useState<number | undefined>(client?.weekly_sessions ?? 3)
+  const [weeklySessions, setWeeklySessions] = useState<number | undefined>(
+    client?.weekly_sessions ?? 3
+  )
   const [loadedFor, setLoadedFor] = useState(client)
 
   // Диалог открывается для другого клиента — подставить его настройки.
@@ -538,7 +594,12 @@ function GeneratePlanDialog({
 
   const submit = () => {
     if (period === 'single') {
-      onSubmit({ period, focus, exercise_count: exerciseCount, duration_minutes: duration })
+      onSubmit({
+        period,
+        focus,
+        exercise_count: exerciseCount,
+        duration_minutes: duration,
+      })
     } else {
       onSubmit({ period, weekly_sessions: weeklySessions })
     }
@@ -583,8 +644,12 @@ function GeneratePlanDialog({
                     : 'border-slate-200 hover:border-slate-300'
                 }`}
               >
-                <span className="block text-sm font-semibold text-slate-900">{option.label}</span>
-                <span className="block text-[11px] text-slate-500">{option.hint}</span>
+                <span className="block text-sm font-semibold text-slate-900">
+                  {option.label}
+                </span>
+                <span className="block text-[11px] text-slate-500">
+                  {option.hint}
+                </span>
               </button>
             ))}
           </div>
@@ -596,7 +661,12 @@ function GeneratePlanDialog({
               <label className="label" htmlFor="focus">
                 Фокус тренировки
               </label>
-              <select id="focus" className="input" value={focus} onChange={(event) => setFocus(event.target.value)}>
+              <select
+                id="focus"
+                className="input"
+                value={focus}
+                onChange={(event) => setFocus(event.target.value)}
+              >
                 {FOCUS_OPTIONS.map((option) => (
                   <option key={option.value} value={option.value}>
                     {option.label}
@@ -611,7 +681,9 @@ function GeneratePlanDialog({
                 min={3}
                 max={10}
                 value={exerciseCount}
-                onChange={(event) => setExerciseCount(Number(event.target.value))}
+                onChange={(event) =>
+                  setExerciseCount(Number(event.target.value))
+                }
                 className="w-full accent-emerald-600"
               />
             </div>
@@ -626,7 +698,11 @@ function GeneratePlanDialog({
                 max={180}
                 className="input"
                 value={duration ?? ''}
-                onChange={(event) => setDuration(event.target.value ? Number(event.target.value) : undefined)}
+                onChange={(event) =>
+                  setDuration(
+                    event.target.value ? Number(event.target.value) : undefined
+                  )
+                }
                 placeholder="45"
               />
             </div>
@@ -644,14 +720,17 @@ function GeneratePlanDialog({
               className="input"
               value={weeklySessions ?? ''}
               onChange={(event) =>
-                setWeeklySessions(event.target.value ? Number(event.target.value) : undefined)
+                setWeeklySessions(
+                  event.target.value ? Number(event.target.value) : undefined
+                )
               }
               placeholder="3"
             />
             {period === 'month' ? (
               <p className="mt-2 flex items-center gap-1.5 text-xs text-slate-500">
                 <IconPlus size={12} />
-                Месячный план: калибровка → прогрессия → прогрессия → разгрузочная неделя.
+                Месячный план: калибровка → прогрессия → прогрессия →
+                разгрузочная неделя.
               </p>
             ) : null}
           </div>

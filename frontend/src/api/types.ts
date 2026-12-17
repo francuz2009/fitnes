@@ -82,11 +82,20 @@ export interface TrainingDay {
   exercises: PlannedExercise[]
 }
 
+export interface CompletedDayInfo {
+  session_id: string
+  performed_at: string
+  exercise_count: number
+  day_of_week?: number | null
+  focus?: string | null
+}
+
 export interface WeeklyPlanDraft {
   week_number: number
   days: TrainingDay[]
   agent_notes: string
   warnings: string[]
+  completed_days?: Record<string, CompletedDayInfo>
 }
 
 export type PlanStatus = 'draft_ai' | 'edited' | 'approved'
@@ -98,6 +107,9 @@ export interface PlanSummary {
   ai_model_version: string
   created_at: string
   approved_at: string | null
+  mesocycle_id?: string | null
+  mesocycle_week?: number | null
+  phase?: string | null
 }
 
 export interface PlanFull extends PlanSummary {
@@ -258,4 +270,36 @@ export interface UserProfile {
   fitness_per_week: number
   additional_sports: string[]
   notes: string
+}
+
+export interface WorkoutLogEntry {
+  exercise_variant_id: number
+  sets_done?: number | null
+  reps_done?: string | null
+  weight_kg?: number | null
+  notes?: string | null
+}
+
+export interface WorkoutLogRequest {
+  plan_id: number
+  day_index: number
+  entries: WorkoutLogEntry[]
+}
+
+export interface WorkoutLogResponse {
+  session_id: string
+  saved: number
+  plan_id: number
+  day_index: number
+  message: string
+}
+
+export interface WorkoutSessionSummary {
+  session_id: string
+  performed_at: string | null
+  exercise_count: number
+}
+
+export interface RegenerateDayRequest {
+  feedback?: string | null
 }

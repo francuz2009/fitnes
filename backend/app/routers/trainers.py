@@ -52,6 +52,9 @@ def get_client_plans(
             "ai_model_version": p.ai_model_version,
             "created_at": p.created_at.isoformat() if p.created_at else None,
             "approved_at": p.approved_at.isoformat() if p.approved_at else None,
+            "mesocycle_id": p.mesocycle_id,
+            "mesocycle_week": p.mesocycle_week,
+            "phase": p.phase,
         }
         for p in plans
     ]

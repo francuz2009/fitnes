@@ -411,3 +411,70 @@ def build_exercise_generation_prompt(focus: str, count: int = 4) -> str:
         .replace("__FOCUS__", focus)
         .replace("{count}", str(count))
     )
+
+# ─── Перегенерация одного дня через LLM ─────────────────────────────────────
+
+DAY_REGENERATE_PROMPT = """Ты профессиональный фитнес-методист.
+Перегенерируй ОДИН день тренировки для клиента.
+
+ЯЗЫК: все текстовые поля — НА РУССКОМ.
+
+ПРАВИЛА:
+1. Используй ТОЛЬКО упражнения из списка (exercise_variant_id).
+2. Упражнения ДОЛЖНЫ соответствовать фокусу дня: {focus}.
+3. НЕ ДУБЛИРУЙ упражнения из текущего дня — замени их новыми.
+4. Для каждого упражнения: sets (целое), reps (строка "8-12"),
+   rest_sec (число), intensity_note (RPE / темп), rationale (почему выбрано).
+5. Если указан фидбек тренера — выполни его требования в первую очередь.
+6. Если фидбека нет — предложи альтернативный набор с тем же фокусом.
+7. Не повторяй одинаковые rationale — каждое упражнение объяснено отдельно.
+
+КЛИЕНТ:
+- Уровень: {fitness_level}
+- Ограничения: {limitations}
+- Доп. спорт: {additional_sport}
+
+ТЕКУЩИЙ ДЕНЬ {day_of_week} ({focus}):
+{current_exercises}
+
+ДОСТУПНЫЕ УПРАЖНЕНИЯ (ID | название | паттерн | противопоказания):
+{pool}
+
+{feedback_block}
+
+Верни TrainingDay в JSON по схеме."""
+
+
+def build_day_regenerate_prompt(
+    client_profile: dict,
+    current_day: dict,
+    allowed_exercises: list[dict],
+    feedback: str | None = None,
+) -> str:
+    """Промпт для перегенерации одного дня плана."""
+    current_ex = "\n".join(
+        f"  - {ex.get('exercise_name', '?')} "
+        f"({ex.get('sets', '?')}×{ex.get('reps', '?')})"
+        for ex in current_day.get("exercises", [])
+    ) or "  (пусто)"
+
+    if feedback and feedback.strip():
+        feedback_block = (
+            "ФИДБЕК ТРЕНЕРА (учти обязательно):\n"
+            f"<trainer_feedback>{feedback.strip()}</trainer_feedback>"
+        )
+    else:
+        feedback_block = (
+            "ФИДБЕКА НЕТ — предложи альтернативный вариант с тем же фокусом."
+        )
+
+    return DAY_REGENERATE_PROMPT.format(
+        focus=current_day.get("focus", "full_body"),
+        fitness_level=client_profile.get("fitness_level", "не указан"),
+        limitations=client_profile.get("extracted_limitations") or "нет",
+        additional_sport=client_profile.get("additional_sport") or "нет",
+        day_of_week=current_day.get("day_of_week", 1),
+        current_exercises=current_ex,
+        pool=_linearize_exercises(allowed_exercises),
+        feedback_block=feedback_block,
+    )

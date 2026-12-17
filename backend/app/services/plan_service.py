@@ -4,6 +4,7 @@ import threading
 from datetime import datetime, timedelta, timezone
 from typing import Callable
 from zoneinfo import ZoneInfo
+import uuid as _uuid
 
 from sqlalchemy.orm import Session
 
@@ -143,6 +144,7 @@ def _single_to_weekly(single: SingleWorkoutDraft, focus: str) -> WeeklyPlanDraft
         warnings=list(single.warnings or []),
     )
 
+
 def _sanitize_weekly_draft(draft: WeeklyPlanDraft) -> None:
     """Санитизация черновика: reps, дубли, (ID X) в названиях."""
     for day in draft.days:
@@ -258,7 +260,6 @@ def _check_duplicate_rationales(draft: WeeklyPlanDraft) -> list[str]:
     return []
 
 
-
 # ─── Скелет сплита и срез пула ───────────────────────────────────────────────
 
 def _resolve_split(client: User, weekly_sessions: int):
@@ -286,11 +287,6 @@ def _retrieve_for_split(client: User, db: Session, days: list, limit: int):
         key="week", label="Неделя", required_groups=tuple(weekly_groups),
         optional_groups=tuple(g for g in optional if g not in weekly_groups),
     )
-    # Дедупликация по группам (1–2 представителя на группу) сужала пул до
-    # ~77 упражнений: в нём не было ни румынской тяги, ни жима ногами, ни
-    # верхнего блока, и планёр собирал план из того, что осталось.
-    # Сейчас распланировка детерминированная, поэтому пул может быть шире —
-    # это нужно, чтобы найти слоты целевой программы.
     allowed, retrieved_ids = get_best_exercises_for_client(
         client, db, limit=limit, day_focus=weekly_focus,
     )
@@ -340,7 +336,6 @@ def _retrieve_program_pool(client: User, db: Session) -> list[dict]:
         if payload["slot_keys"]:
             matched[exercise.id] = payload
     return list(matched.values())
-
 
 
 def _blank_week(weekday_slots: int) -> list:
@@ -643,7 +638,7 @@ def generate_plan_task(
 
         _patch_task(task_id, progress="Генерация плана ИИ-агентом...")
 
-        # 3. Детерминированная раскладка скелета (без LLM по раскладке)
+        # 3. Промпт (для аудита) + детерминированная раскладка
         previous_comments = get_recent_client_comments_for_prompt(client.id, db)
         prompt = build_plan_prompt(
             client_profile=_build_client_profile(client),
@@ -686,7 +681,7 @@ def generate_plan_task(
             task_id, client_id, len(warnings or []),
         )
 
-        # 6. Сохранение
+        # 5. Сохранение (одиночная неделя — без mesocycle_id: это не блок)
         _patch_task(task_id, progress="Сохранение черновика в базу...")
         start_of_week = _start_of_week_offset()
 
@@ -867,6 +862,7 @@ def generate_month_plan_task(
 
         weekly_sessions = weekly_sessions_override or client.weekly_sessions or 3
         plan_ids: list[int] = []
+        mesocycle_id = str(_uuid.uuid4())
         today = datetime.now(timezone.utc)
 
         # Контекст генерации (retrieval, веса, комментарии, промпт) не зависит
@@ -931,6 +927,7 @@ def generate_month_plan_task(
                 status="draft_ai",
                 plan_data=draft.model_dump(),
                 ai_model_version=settings.main_model,
+                mesocycle_id=mesocycle_id,          # ← ФИКС: было пропущено
                 mesocycle_week=week_offset + 1,
                 phase=phase or "progress",
                 tempo="3-0-1-0",

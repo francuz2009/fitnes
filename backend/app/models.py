@@ -166,6 +166,7 @@ class WeeklyPlan(Base):
         order_by="PlanVersion.version_number",
         cascade="all, delete-orphan",
     )
+    mesocycle_id = Column(String(36), nullable=True, index=True)
 
 
 class PlanComment(Base):
@@ -219,6 +220,7 @@ class ClientPerformanceLog(Base):
     # Отношения
     client = relationship("User", foreign_keys=[client_id])
     exercise = relationship("Exercise", foreign_keys=[exercise_variant_id])
+    session_id = Column(String(36), nullable=True, index=True)
 
 class PlanGenerationLog(Base):
     """
