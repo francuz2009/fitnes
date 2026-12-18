@@ -1,7 +1,5 @@
-{
+﻿{
   "compilerOptions": {
-    /* Кэш инкрементальной сборки — в .cache/, а не в node_modules:
-       node_modules может быть read-only (CI, Windows-права) и тогда build падает. */
     "tsBuildInfoFile": "./.cache/tsconfig.app.tsbuildinfo",
     "target": "es2023",
     "lib": ["ES2023", "DOM"],
@@ -9,6 +7,11 @@
     "types": ["vite/client"],
     "allowArbitraryExtensions": true,
     "skipLibCheck": true,
+
+    /* РђР»РёР°СЃ UI-РєРёС‚Р°: import { Button } from '@/components/ui' */
+    "paths": {
+      "@/*": ["./src/*"]
+    },
 
     /* Bundler mode */
     "moduleResolution": "bundler",
@@ -26,3 +29,4 @@
   },
   "include": ["src"]
 }
+

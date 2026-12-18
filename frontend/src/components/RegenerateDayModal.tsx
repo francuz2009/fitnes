@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { Modal } from './AppShell'
+import { useState } from 'react'
+import { Modal, Button, Textarea, Alert, Text } from './ui'
 import { IconSparkles } from './icons'
 
 interface Props {
@@ -10,18 +10,16 @@ interface Props {
   onSubmit: (feedback: string) => void
 }
 
-export function RegenerateDayModal({
-  open,
-  day,
-  isLoading,
-  onCancel,
-  onSubmit,
-}: Props) {
+/** Перегенерация одного дня с подсказкой тренеру. */
+export function RegenerateDayModal({ open, day, isLoading, onCancel, onSubmit }: Props) {
   const [feedback, setFeedback] = useState('')
-
-  useEffect(() => {
-    if (open) setFeedback('')
-  }, [open, day?.day_of_week])
+  // Сброс текста при открытии другого дня — во время рендера, без эффекта.
+  const currentKey = open && day ? String(day.day_of_week) : null
+  const [loadedKey, setLoadedKey] = useState<string | null>(null)
+  if (currentKey !== loadedKey) {
+    setLoadedKey(currentKey)
+    setFeedback('')
+  }
 
   if (!day) return null
 
@@ -33,43 +31,33 @@ export function RegenerateDayModal({
       onClose={onCancel}
       footer={
         <>
-          <button
-            type="button"
-            className="btn-secondary"
-            onClick={onCancel}
-            disabled={isLoading}
-          >
+          <Button variant="outline" onClick={onCancel} disabled={isLoading}>
             Отмена
-          </button>
-          <button
-            type="button"
-            className="btn-primary"
+          </Button>
+          <Button
+            leadingIcon={<IconSparkles size={14} />}
             onClick={() => onSubmit(feedback)}
-            disabled={isLoading}
+            loading={isLoading}
           >
-            <IconSparkles size={14} />
-            {isLoading ? 'Генерируем…' : 'Перегенерировать'}
-          </button>
+            Перегенерировать
+          </Button>
         </>
       }
     >
       <div className="space-y-3">
-        <label className="label" htmlFor="regenerate-feedback">
-          Что изменить? (опционально)
-        </label>
-        <textarea
-          id="regenerate-feedback"
-          className="input resize-none"
+        <Textarea
+          label="Что изменить? (опционально)"
           rows={3}
           value={feedback}
           onChange={(event) => setFeedback(event.target.value)}
           placeholder="Например: слишком много жимов — замени на тяги; добавь упражнение на пресс"
           disabled={isLoading}
         />
-        <p className="text-xs text-slate-500">
-          ИИ перегенерирует только этот день — остальные не изменятся. Обычно
-          занимает 15–30 сек.
-        </p>
+        <Alert tone="info">
+          <Text variant="body-sm">
+            ИИ перегенерирует только этот день — остальные не изменятся. Обычно 15–30 сек.
+          </Text>
+        </Alert>
       </div>
     </Modal>
   )

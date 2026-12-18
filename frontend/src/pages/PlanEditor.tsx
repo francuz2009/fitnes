@@ -13,26 +13,32 @@ import {
   revertPlanToVersion,
   updateExercise,
 } from '../api'
-import type {
-  Exercise,
-  PlanComment,
-  PlanVersionSummary,
-  TrainingDay,
-} from '../api'
-import { AppShell, Modal, Spinner } from '../components/AppShell'
-import { InlineAlert, ToastStack } from '../components/Toast'
+import type { Exercise, PlanComment, PlanVersionSummary, TrainingDay } from '../api'
+import { AppShell } from '../components/AppShell'
+import { ToastStack } from '../components/Toast'
 import { useToast } from '../components/useToast'
 import {
+  Alert,
+  Badge,
+  Button,
+  Card,
+  Input,
+  Modal,
+  Spinner,
+  Tabs,
+  Text,
+} from '../components/ui'
+import {
   IconAlert,
+  IconArrowLeft,
   IconCheck,
   IconChevronDown,
   IconClipboard,
   IconEdit,
   IconHistory,
-  IconPencil,
   IconSearch,
   IconShield,
-  IconSparkles, // ← NEW: для кнопки «Перегенерировать день»
+  IconSparkles,
   IconTrash,
   IconTrending,
 } from '../components/icons'
@@ -48,14 +54,9 @@ import {
   statusMeta,
   totalSets,
 } from '../lib/plan'
+import { levelLabel, muscleLabel } from '../lib/content'
 import { usePlan } from '../lib/usePlan'
 import { RegenerateDayModal } from '../components/RegenerateDayModal'
-
-const LEVEL_OPTIONS: Record<string, string> = {
-  beginner: 'Новичок',
-  intermediate: 'Средний',
-  advanced: 'Продвинутый',
-}
 
 export default function PlanEditor() {
   const { planId } = useParams<{ planId: string }>()
@@ -64,24 +65,13 @@ export default function PlanEditor() {
   const [user] = useState(() => getCurrentUser())
   const numericId = planId ? Number(planId) : null
 
-  const { bundle, isLoading, error, reload, setPlan, setVersions } =
-    usePlan(numericId)
+  const { bundle, isLoading, error, reload, setPlan, setVersions } = usePlan(numericId)
   const [busy, setBusy] = useState(false)
   const [showApprove, setShowApprove] = useState(false)
-  const [picker, setPicker] = useState<{
-    dayIndex: number
-    exIndex: number | null
-  } | null>(null)
-  const [editing, setEditing] = useState<{
-    dayIndex: number
-    exIndex: number
-  } | null>(null)
-  const [sidebarTab, setSidebarTab] = useState<'history' | 'comments'>(
-    'history'
-  )
-  const [regenerateDayIndex, setRegenerateDayIndex] = useState<number | null>(
-    null
-  )
+  const [picker, setPicker] = useState<{ dayIndex: number; exIndex: number | null } | null>(null)
+  const [editing, setEditing] = useState<{ dayIndex: number; exIndex: number } | null>(null)
+  const [sidebarTab, setSidebarTab] = useState<'history' | 'comments'>('history')
+  const [regenerateDayIndex, setRegenerateDayIndex] = useState<number | null>(null)
   const [isRegenerating, setIsRegenerating] = useState(false)
 
   const plan = bundle?.plan ?? null
@@ -101,7 +91,6 @@ export default function PlanEditor() {
     [plan]
   )
 
-  // ID всех упражнений, уже добавленных в план (для disabled в ExercisePicker)
   const usedIds = useMemo(
     () =>
       new Set(
@@ -130,12 +119,7 @@ export default function PlanEditor() {
   const saveExercise = async (
     dayIndex: number,
     exIndex: number,
-    patch: {
-      sets?: number
-      reps?: string
-      rest_sec?: number
-      weight_kg?: number | null
-    }
+    patch: { sets?: number; reps?: string; rest_sec?: number; weight_kg?: number | null }
   ) => {
     if (!plan || numericId === null) return
     setBusy(true)
@@ -154,7 +138,6 @@ export default function PlanEditor() {
 
   const removeExercise = async (dayIndex: number, exIndex: number) => {
     if (!plan || numericId === null) return
-    if (!window.confirm('Удалить упражнение из плана?')) return
     setBusy(true)
     try {
       const planData = await deleteExercise(numericId, dayIndex, exIndex)
@@ -185,9 +168,7 @@ export default function PlanEditor() {
             })
       setPlan({ ...plan, plan_data: planData, status: 'edited' })
       await refreshVersions()
-      toast.success(
-        picker.exIndex === null ? 'Упражнение добавлено' : 'Упражнение заменено'
-      )
+      toast.success(picker.exIndex === null ? 'Упражнение добавлено' : 'Упражнение заменено')
       setPicker(null)
     } catch {
       toast.error('Не удалось изменить план')
@@ -202,11 +183,8 @@ export default function PlanEditor() {
     try {
       const result = await approvePlan(numericId)
       toast.success('План утверждён — клиент видит его в кабинете')
-      const pct = (result.diff_stats as { change_percentage?: number } | null)
-        ?.change_percentage
-      if (typeof pct === 'number') {
-        toast.info(`Правок тренера: ${pct.toFixed(1)}%`)
-      }
+      const pct = (result.diff_stats as { change_percentage?: number } | null)?.change_percentage
+      if (typeof pct === 'number') toast.info(`Правок тренера: ${pct.toFixed(1)}%`)
       setShowApprove(false)
       await reload()
     } catch {
@@ -218,13 +196,6 @@ export default function PlanEditor() {
 
   const revert = async (version: PlanVersionSummary) => {
     if (numericId === null) return
-    if (
-      !window.confirm(
-        `Откатить к версии v${version.version_number}? Текущая версия сохранится.`
-      )
-    ) {
-      return
-    }
     try {
       await revertPlanToVersion(numericId, version.id)
       toast.success(`Откат к v${version.version_number}`)
@@ -233,12 +204,6 @@ export default function PlanEditor() {
       toast.error('Не удалось выполнить откат')
     }
   }
-
-  const activeExercise =
-    editing && plan
-      ? (plan.plan_data.days[editing.dayIndex]?.exercises[editing.exIndex] ??
-        null)
-      : null
 
   const handleRegenerateDay = async (feedback: string) => {
     if (!plan || numericId === null || regenerateDayIndex === null) return
@@ -255,50 +220,46 @@ export default function PlanEditor() {
       setRegenerateDayIndex(null)
     } catch (e: unknown) {
       const err = e as { response?: { data?: { detail?: string } } }
-      toast.error(
-        err.response?.data?.detail ?? 'Не удалось перегенерировать день'
-      )
+      toast.error(err.response?.data?.detail ?? 'Не удалось перегенерировать день')
     } finally {
       setIsRegenerating(false)
     }
   }
 
+  const activeExercise =
+    editing && plan
+      ? (plan.plan_data.days[editing.dayIndex]?.exercises[editing.exIndex] ?? null)
+      : null
+
   return (
     <>
       <AppShell
         title={plan ? `План от ${formatDate(plan.week_start_date)}` : 'План'}
-        subtitle={
-          plan
-            ? `${status?.label} · ${plan.ai_model_version} · #${plan.id}`
-            : undefined
-        }
+        subtitle={plan ? `${status?.label} · ${plan.ai_model_version} · #${plan.id}` : undefined}
         role="trainer"
         userName={user?.full_name ?? ''}
         onLogout={handleLogout}
         actions={
-          <button
-            type="button"
+          <Button
+            variant="outline"
+            size="sm"
+            leadingIcon={<IconArrowLeft size={14} />}
             onClick={() => navigate('/dashboard/trainer')}
-            className="btn-secondary btn-sm"
           >
-            ← К клиентам
-          </button>
+            К клиентам
+          </Button>
         }
       >
         <ToastStack messages={toasts} onDismiss={toast.dismiss} />
 
         {error ? (
           <div className="space-y-3">
-            <InlineAlert tone="error" title="Ошибка загрузки плана">
+            <Alert tone="error" title="Ошибка загрузки плана">
               {error}
-            </InlineAlert>
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={() => navigate('/dashboard/trainer')}
-            >
+            </Alert>
+            <Button variant="outline" onClick={() => navigate('/dashboard/trainer')}>
               Вернуться к клиентам
-            </button>
+            </Button>
           </div>
         ) : isLoading || !plan ? (
           <Spinner label="Загружаем план…" />
@@ -309,32 +270,24 @@ export default function PlanEditor() {
                 <Metric label="Тренировок" value={volume.trainingDays} />
                 <Metric label="Упражнений" value={volume.exercises} />
                 <Metric label="Сетов" value={volume.sets} />
-                <Metric
-                  label="Длительность"
-                  value={volume.minutes}
-                  suffix="мин"
-                />
+                <Metric label="Длительность" value={volume.minutes} suffix="мин" />
               </div>
 
               {warnings.length > 0 ? (
-                <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-4">
-                  <div className="mb-2 flex items-center gap-2 text-sm font-semibold text-amber-900">
-                    <IconAlert size={16} />
-                    Правила нашли {warnings.length} замечаний
-                  </div>
-                  <ul className="space-y-1.5 text-sm text-amber-900/90">
+                <Alert tone="warning" title={`Правила нашли ${warnings.length} замечаний`}>
+                  <ul className="space-y-1">
                     {warnings.map((warning) => (
                       <li key={warning} className="flex gap-2">
-                        <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" />
+                        <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-warning" />
                         <span>{warning}</span>
                       </li>
                     ))}
                   </ul>
-                </div>
+                </Alert>
               ) : (
-                <InlineAlert tone="success" title="Правила пройдены">
+                <Alert tone="success" title="Правила пройдены">
                   Скелет сплита покрыт, объём на группы в норме.
-                </InlineAlert>
+                </Alert>
               )}
 
               {trainingDays.map((day) => (
@@ -342,95 +295,70 @@ export default function PlanEditor() {
                   key={day.index}
                   day={day}
                   editable={isEditable && !busy}
-                  onAdd={() =>
-                    setPicker({ dayIndex: day.index, exIndex: null })
-                  }
-                  onEdit={(exIndex) =>
-                    setEditing({ dayIndex: day.index, exIndex })
-                  }
-                  onReplace={(exIndex) =>
-                    setPicker({ dayIndex: day.index, exIndex })
-                  }
+                  onAdd={() => setPicker({ dayIndex: day.index, exIndex: null })}
+                  onEdit={(exIndex) => setEditing({ dayIndex: day.index, exIndex })}
+                  onReplace={(exIndex) => setPicker({ dayIndex: day.index, exIndex })}
                   onDelete={(exIndex) => removeExercise(day.index, exIndex)}
                   onRegenerate={() => setRegenerateDayIndex(day.index)}
                 />
               ))}
 
               {isEditable ? (
-                <button
-                  type="button"
+                <Button
+                  block
+                  size="lg"
+                  leadingIcon={<IconCheck size={16} />}
                   onClick={() => setShowApprove(true)}
-                  className="btn-primary w-full"
                   disabled={busy}
                 >
-                  <IconCheck size={16} />
                   Утвердить план
-                </button>
+                </Button>
               ) : (
-                <InlineAlert tone="info" title="План утверждён">
+                <Alert tone="info" title="План утверждён">
                   Клиент видит эту версию. Для изменений создайте новый план.
-                </InlineAlert>
+                </Alert>
               )}
             </div>
 
             <aside className="space-y-4 lg:sticky lg:top-24 lg:self-start">
-              <div className="card p-4">
-                <div className="mb-3 inline-flex rounded-lg bg-slate-100 p-1">
-                  {(
-                    [
-                      { id: 'history', label: 'История', Icon: IconHistory },
-                      {
-                        id: 'comments',
-                        label: 'Комментарии',
-                        Icon: IconClipboard,
-                      },
-                    ] as const
-                  ).map(({ id, label, Icon }) => (
-                    <button
-                      key={id}
-                      type="button"
-                      onClick={() => setSidebarTab(id)}
-                      className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition ${
-                        sidebarTab === id
-                          ? 'bg-white text-slate-900 shadow-sm'
-                          : 'text-slate-500'
-                      }`}
-                    >
-                      <Icon size={13} />
-                      {label}
-                    </button>
-                  ))}
+              <Card className="p-4">
+                <div className="mb-3">
+                  <Tabs
+                    aria-label="История и комментарии"
+                    value={sidebarTab}
+                    onValueChange={(value) => setSidebarTab(value as 'history' | 'comments')}
+                    items={[
+                      { id: 'history', label: 'История', icon: <IconHistory size={13} /> },
+                      { id: 'comments', label: 'Комментарии', icon: <IconClipboard size={13} /> },
+                    ]}
+                  />
                 </div>
 
                 {sidebarTab === 'history' ? (
                   versions.length === 0 ? (
-                    <p className="text-sm text-slate-500">Версий пока нет.</p>
+                    <Text variant="body-sm">Версий пока нет.</Text>
                   ) : (
-                    <ol className="relative space-y-3 border-l border-slate-200 pl-4">
+                    <ol className="relative space-y-3 border-l border-border pl-4">
                       {versions.map((version) => (
                         <li key={version.id} className="relative">
-                          <span className="absolute -left-[21px] top-1.5 h-2.5 w-2.5 rounded-full border-2 border-white bg-emerald-500" />
+                          <span className="absolute -left-[21px] top-1.5 h-2.5 w-2.5 rounded-full border-2 border-surface bg-primary" />
                           <div className="flex items-center justify-between gap-2">
-                            <p className="text-sm font-semibold text-slate-800">
+                            <Text variant="body" className="font-semibold">
                               v{version.version_number}
-                            </p>
-                            <span className="text-[11px] uppercase tracking-wide text-slate-400">
+                            </Text>
+                            <Text variant="caption" className="uppercase tracking-wide">
                               {version.change_source}
-                            </span>
+                            </Text>
                           </div>
-                          <p className="text-xs text-slate-500">
-                            {formatDateTime(version.created_at)}
-                          </p>
+                          <Text variant="caption">{formatDateTime(version.created_at)}</Text>
                           {version.changed_by_name ? (
-                            <p className="text-xs text-slate-400">
-                              {version.changed_by_name}
-                            </p>
+                            <Text variant="caption">{version.changed_by_name}</Text>
                           ) : null}
                           {isEditable ? (
                             <button
                               type="button"
                               onClick={() => revert(version)}
-                              className="mt-1 text-xs font-semibold text-emerald-700 hover:underline"
+                              className="mt-1 text-xs font-semibold text-primary hover:underline"
                             >
                               Откатить к v{version.version_number}
                             </button>
@@ -440,37 +368,33 @@ export default function PlanEditor() {
                     </ol>
                   )
                 ) : comments.length === 0 ? (
-                  <p className="text-sm text-slate-500">
-                    Комментариев после утверждения ещё нет.
-                  </p>
+                  <Text variant="body-sm">Комментариев после утверждения ещё нет.</Text>
                 ) : (
                   <ul className="space-y-3">
                     {comments.map((comment: PlanComment) => (
-                      <li
-                        key={comment.id}
-                        className="rounded-xl bg-slate-50 p-3"
-                      >
-                        <p className="text-xs font-semibold text-slate-700">
-                          {comment.author_name} ·{' '}
-                          {formatDateTime(comment.created_at)}
-                        </p>
-                        <p className="mt-1 text-sm text-slate-600">
+                      <li key={comment.id} className="rounded-lg bg-muted/60 p-3">
+                        <Text variant="caption" className="font-semibold text-foreground">
+                          {comment.author_name} · {formatDateTime(comment.created_at)}
+                        </Text>
+                        <Text variant="body" className="mt-1">
                           {comment.comment_text}
-                        </p>
+                        </Text>
                       </li>
                     ))}
                   </ul>
                 )}
-              </div>
+              </Card>
 
-              <div className="card-muted p-4 text-xs text-slate-500">
-                <p className="mb-1 flex items-center gap-1.5 font-semibold text-slate-700">
+              <Card variant="muted" className="p-4">
+                <Text variant="caption" className="mb-1 flex items-center gap-1.5 font-semibold text-foreground">
                   <IconShield size={14} />
                   Ответственность тренера
-                </p>
-                После утверждения клиент видит план в личном кабинете. ИИ
-                готовит черновик — финальное решение и безопасность за вами.
-              </div>
+                </Text>
+                <Text variant="caption">
+                  После утверждения клиент видит план в личном кабинете. ИИ готовит черновик — финальное
+                  решение и безопасность за вами.
+                </Text>
+              </Card>
             </aside>
           </div>
         )}
@@ -496,9 +420,7 @@ export default function PlanEditor() {
       <RegenerateDayModal
         open={regenerateDayIndex !== null}
         day={
-          regenerateDayIndex !== null && plan
-            ? plan.plan_data.days[regenerateDayIndex]
-            : null
+          regenerateDayIndex !== null && plan ? plan.plan_data.days[regenerateDayIndex] : null
         }
         isLoading={isRegenerating}
         onCancel={() => setRegenerateDayIndex(null)}
@@ -512,63 +434,42 @@ export default function PlanEditor() {
         onClose={() => setShowApprove(false)}
         footer={
           <>
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={() => setShowApprove(false)}
-            >
+            <Button variant="outline" onClick={() => setShowApprove(false)}>
               Отмена
-            </button>
-            <button
-              type="button"
-              className="btn-primary"
-              onClick={approve}
-              disabled={busy}
-            >
-              {busy ? 'Утверждаем…' : 'Утвердить'}
-            </button>
+            </Button>
+            <Button onClick={approve} loading={busy}>
+              Утвердить
+            </Button>
           </>
         }
       >
         {warnings.length > 0 ? (
-          <InlineAlert tone="warning" title={`Замечаний: ${warnings.length}`}>
+          <Alert tone="warning" title={`Замечаний: ${warnings.length}`}>
             <ul className="list-disc space-y-1 pl-4">
               {warnings.slice(0, 5).map((warning) => (
                 <li key={warning}>{warning}</li>
               ))}
             </ul>
-          </InlineAlert>
+          </Alert>
         ) : (
-          <InlineAlert tone="success">
-            Предупреждений нет — план готов к утверждению.
-          </InlineAlert>
+          <Alert tone="success">Предупреждений нет — план готов к утверждению.</Alert>
         )}
       </Modal>
     </>
   )
 }
 
-function Metric({
-  label,
-  value,
-  suffix,
-}: {
-  label: string
-  value: number
-  suffix?: string
-}) {
+function Metric({ label, value, suffix }: { label: string; value: number; suffix?: string }) {
   return (
-    <div className="card px-4 py-3">
-      <p className="stat-label">{label}</p>
-      <p className="stat-value">
+    <Card className="px-4 py-3">
+      <Text variant="caption" className="uppercase tracking-wide">
+        {label}
+      </Text>
+      <Text as="p" variant="display-sm" className="tabular-nums">
         {value}
-        {suffix ? (
-          <span className="ml-1 text-sm font-semibold text-slate-400">
-            {suffix}
-          </span>
-        ) : null}
-      </p>
-    </div>
+        {suffix ? <span className="ml-1 text-sm font-semibold text-muted-foreground">{suffix}</span> : null}
+      </Text>
+    </Card>
   )
 }
 
@@ -593,106 +494,85 @@ function DayCard({
   const accent = focusAccent[day.focus] ?? 'from-slate-500 to-slate-700'
 
   return (
-    <article className="card overflow-hidden">
+    <Card className="overflow-hidden">
       <button
         type="button"
         onClick={() => setOpen((value) => !value)}
-        className="flex w-full items-center gap-3 px-5 py-4 text-left"
+        aria-expanded={open}
+        className="flex w-full items-center gap-3 px-5 py-4 text-left transition hover:bg-muted/40"
       >
         <span
-          className={`grid h-10 w-10 place-items-center rounded-xl bg-gradient-to-br ${accent} text-sm font-bold text-white`}
+          className={`grid h-10 w-10 place-items-center rounded-lg bg-gradient-to-br ${accent} text-sm font-bold text-white`}
         >
           {WEEKDAYS[day.day_of_week - 1]}
         </span>
         <span className="flex-1">
-          <span className="block font-display text-base font-bold text-slate-900">
+          <Text variant="body" className="block font-bold">
             {WEEKDAYS_FULL[day.day_of_week - 1]} · {day.focus}
-          </span>
-          <span className="block text-xs text-slate-500">
+          </Text>
+          <Text variant="caption" className="block">
             {day.exercises.length} упражнений · {totalSets(day.exercises)} сетов
-          </span>
+          </Text>
         </span>
         <IconChevronDown
           size={18}
-          className={`text-slate-400 transition ${open ? 'rotate-180' : ''}`}
+          className={`text-muted-foreground transition ${open ? 'rotate-180' : ''}`}
         />
       </button>
 
       {open ? (
         <>
-          {/* NEW: кнопка перегенерации дня через ИИ */}
           {editable ? (
-            <div className="flex justify-end border-t border-slate-100 bg-slate-50/60 px-5 py-2">
-              <button
-                type="button"
+            <div className="flex justify-end border-t border-border/60 bg-muted/30 px-5 py-2">
+              <Button
+                variant="ghost"
+                size="sm"
+                leadingIcon={<IconSparkles size={13} />}
                 onClick={onRegenerate}
-                className="btn-ghost btn-sm"
                 title="Перегенерировать весь день через ИИ — можно с фидбеком"
               >
-                <IconSparkles size={13} />
                 Перегенерировать день
-              </button>
+              </Button>
             </div>
           ) : null}
 
-          <div className="divide-y divide-slate-100 border-t border-slate-100">
+          <div className="divide-y divide-border/60 border-t border-border/60">
             {day.exercises.map((exercise, index) => {
               const rir = parseRir(exercise.intensity_note)
               const tempo = parseTempo(exercise.intensity_note)
               return (
-                <div
-                  key={`${exercise.exercise_variant_id}-${index}`}
-                  className="flex items-start gap-3 px-5 py-3"
-                >
-                  <span className="mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-slate-100 text-xs font-bold text-slate-500">
+                <div key={`${exercise.exercise_variant_id}-${index}`} className="flex items-start gap-3 px-5 py-3">
+                  <span className="mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-md bg-muted text-xs font-bold text-muted-foreground">
                     {index + 1}
                   </span>
                   <div className="min-w-0 flex-1">
-                    <p className="font-semibold text-slate-900">
+                    <Text variant="body" className="font-semibold">
                       {exercise.exercise_name}
-                    </p>
+                    </Text>
                     <div className="mt-1 flex flex-wrap gap-1.5">
-                      <span className="chip">
+                      <Badge tone="outline">
                         {exercise.sets} × {exercise.reps}
-                      </span>
-                      {rir !== null ? (
-                        <span className="chip">RIR {rir}</span>
-                      ) : null}
-                      {tempo ? (
-                        <span className="chip">темп {tempo}</span>
-                      ) : null}
-                      <span className="chip">{exercise.rest_sec} с отдых</span>
-                      {exercise.weight_kg ? (
-                        <span className="chip border-emerald-200 bg-emerald-50 text-emerald-700">
-                          {exercise.weight_kg} кг
-                        </span>
-                      ) : null}
+                      </Badge>
+                      {rir !== null ? <Badge tone="neutral">RIR {rir}</Badge> : null}
+                      {tempo ? <Badge tone="neutral">темп {tempo}</Badge> : null}
+                      <Badge tone="neutral">{exercise.rest_sec} с отдых</Badge>
+                      {exercise.weight_kg ? <Badge tone="primary">{exercise.weight_kg} кг</Badge> : null}
                     </div>
                     {exercise.rationale ? (
-                      <p className="mt-1.5 text-xs leading-relaxed text-slate-500">
+                      <Text variant="body-sm" className="mt-1.5">
                         {exercise.rationale}
-                      </p>
+                      </Text>
                     ) : null}
                   </div>
                   {editable ? (
                     <div className="flex shrink-0 gap-1">
-                      <IconButton
-                        label="Изменить"
-                        onClick={() => onEdit(index)}
-                      >
+                      <IconButton label="Изменить" onClick={() => onEdit(index)}>
                         <IconEdit size={15} />
                       </IconButton>
-                      <IconButton
-                        label="Заменить"
-                        onClick={() => onReplace(index)}
-                      >
+                      <IconButton label="Заменить" onClick={() => onReplace(index)}>
                         <IconTrending size={15} />
                       </IconButton>
-                      <IconButton
-                        label="Удалить"
-                        onClick={() => onDelete(index)}
-                        danger
-                      >
+                      <IconButton label="Удалить" onClick={() => onDelete(index)} danger>
                         <IconTrash size={15} />
                       </IconButton>
                     </div>
@@ -702,19 +582,15 @@ function DayCard({
             })}
             {editable ? (
               <div className="px-5 py-3">
-                <button
-                  type="button"
-                  onClick={onAdd}
-                  className="btn-secondary btn-sm w-full"
-                >
-                  + Добавить упражнение
-                </button>
+                <Button variant="outline" size="sm" block onClick={onAdd}>
+                  Добавить упражнение
+                </Button>
               </div>
             ) : null}
           </div>
         </>
       ) : null}
-    </article>
+    </Card>
   )
 }
 
@@ -735,10 +611,10 @@ function IconButton({
       title={label}
       aria-label={label}
       onClick={onClick}
-      className={`rounded-lg p-1.5 transition ${
+      className={`rounded-md p-1.5 transition ${
         danger
-          ? 'text-slate-400 hover:bg-rose-50 hover:text-rose-600'
-          : 'text-slate-400 hover:bg-slate-100 hover:text-slate-700'
+          ? 'text-muted-foreground hover:bg-danger-soft hover:text-danger'
+          : 'text-muted-foreground hover:bg-muted hover:text-foreground'
       }`}
     >
       {children}
@@ -790,15 +666,12 @@ function ExercisePicker({
       description="Поиск по каталогу — название или группа мышц."
       onClose={onClose}
     >
-      <div className="relative mb-3">
-        <IconSearch
-          size={16}
-          className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
-        />
-        <input
+      <div className="mb-3">
+        <Input
           autoFocus
-          className="input pl-9"
+          aria-label="Поиск упражнения"
           placeholder="Например: приседания или грудь"
+          icon={<IconSearch size={16} />}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
         />
@@ -807,42 +680,39 @@ function ExercisePicker({
         {loading ? (
           <Spinner label="Ищем…" />
         ) : list.length === 0 ? (
-          <p className="py-6 text-center text-sm text-slate-500">
+          <Text variant="body-sm" className="py-6 text-center">
             Ничего не найдено
-          </p>
+          </Text>
         ) : (
           list.map((exercise) => {
-            // При замене разрешаем выбрать даже то, что уже в плане —
-            // тренер может переставить упражнение между днями.
             const isUsed = !replacing && usedIds?.has(exercise.id)
             return (
               <button
                 key={exercise.id}
                 type="button"
                 onClick={() => !isUsed && onPick(exercise)}
-                disabled={!!isUsed}
-                className={`flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition ${
+                disabled={Boolean(isUsed)}
+                className={`flex w-full items-center gap-3 rounded-lg border px-3 py-2.5 text-left transition ${
                   isUsed
-                    ? 'cursor-not-allowed border-slate-100 bg-slate-50 opacity-60'
-                    : 'border-slate-200 hover:border-emerald-300 hover:bg-emerald-50/40'
+                    ? 'cursor-not-allowed border-border/60 bg-muted/50 opacity-60'
+                    : 'border-border hover:border-primary/40 hover:bg-primary-soft/50'
                 }`}
               >
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-semibold text-slate-800">
+                  <span className="block truncate text-sm font-semibold text-foreground">
                     {exercise.name}
                     {isUsed ? (
-                      <span className="ml-2 text-[11px] font-medium text-slate-500">
-                        уже в плане
-                      </span>
+                      <span className="ml-2 text-[11px] font-medium text-muted-foreground">уже в плане</span>
                     ) : null}
                   </span>
-                  <span className="block truncate text-xs text-slate-500">
-                    {exercise.primary_muscles.join(' · ') || 'без группы'} ·{' '}
-                    {LEVEL_OPTIONS[exercise.difficulty_level ?? ''] ??
-                      'уровень не указан'}
+                  <span className="block truncate text-xs text-muted-foreground">
+                    {exercise.primary_muscles.map(muscleLabel).join(' · ') || 'без группы'} ·{' '}
+                    {levelLabel(exercise.difficulty_level)}
                   </span>
                 </span>
-                <span className="text-xs text-slate-400">#{exercise.id}</span>
+                <Text as="span" variant="caption">
+                  #{exercise.id}
+                </Text>
               </button>
             )
           })
@@ -866,19 +736,12 @@ function EditExerciseModal({
     weight_kg?: number | null
   } | null
   onClose: () => void
-  onSave: (patch: {
-    sets?: number
-    reps?: string
-    rest_sec?: number
-    weight_kg?: number | null
-  }) => void
+  onSave: (patch: { sets?: number; reps?: string; rest_sec?: number; weight_kg?: number | null }) => void
 }) {
   const [sets, setSets] = useState<number>(exercise?.sets ?? 3)
   const [reps, setReps] = useState(exercise?.reps ?? '8-12')
   const [rest, setRest] = useState<number>(exercise?.rest_sec ?? 120)
-  const [weight, setWeight] = useState(
-    exercise?.weight_kg ? String(exercise.weight_kg) : ''
-  )
+  const [weight, setWeight] = useState(exercise?.weight_kg ? String(exercise.weight_kg) : '')
   const [loadedFor, setLoadedFor] = useState(exercise)
 
   if (exercise !== loadedFor) {
@@ -896,84 +759,48 @@ function EditExerciseModal({
       onClose={onClose}
       footer={
         <>
-          <button type="button" className="btn-secondary" onClick={onClose}>
+          <Button variant="outline" onClick={onClose}>
             Отмена
-          </button>
-          <button
-            type="button"
-            className="btn-primary"
-            onClick={() =>
-              onSave({
-                sets,
-                reps,
-                rest_sec: rest,
-                weight_kg: weight ? Number(weight) : null,
-              })
-            }
+          </Button>
+          <Button
+            onClick={() => onSave({ sets, reps, rest_sec: rest, weight_kg: weight ? Number(weight) : null })}
           >
-            <IconPencil size={15} />
             Сохранить
-          </button>
+          </Button>
         </>
       }
     >
       <div className="grid grid-cols-2 gap-3">
-        <div>
-          <label className="label" htmlFor="sets">
-            Подходы
-          </label>
-          <input
-            id="sets"
-            type="number"
-            min={1}
-            max={20}
-            className="input"
-            value={sets}
-            onChange={(event) => setSets(Number(event.target.value))}
-          />
-        </div>
-        <div>
-          <label className="label" htmlFor="reps">
-            Повторения
-          </label>
-          <input
-            id="reps"
-            className="input"
-            value={reps}
-            onChange={(event) => setReps(event.target.value)}
-          />
-        </div>
-        <div>
-          <label className="label" htmlFor="rest">
-            Отдых, с
-          </label>
-          <input
-            id="rest"
-            type="number"
-            min={0}
-            max={600}
-            step={15}
-            className="input"
-            value={rest}
-            onChange={(event) => setRest(Number(event.target.value))}
-          />
-        </div>
-        <div>
-          <label className="label" htmlFor="weight">
-            Вес, кг
-          </label>
-          <input
-            id="weight"
-            type="number"
-            min={0}
-            step={0.5}
-            className="input"
-            value={weight}
-            onChange={(event) => setWeight(event.target.value)}
-            placeholder="—"
-          />
-        </div>
+        <Input
+          label="Подходы"
+          type="number"
+          min={1}
+          max={20}
+          value={sets}
+          onChange={(event) => setSets(Number(event.target.value))}
+        />
+        <Input label="Повторения" value={reps} onChange={(event) => setReps(event.target.value)} />
+        <Input
+          label="Отдых, с"
+          type="number"
+          min={0}
+          max={600}
+          step={15}
+          value={rest}
+          onChange={(event) => setRest(Number(event.target.value))}
+        />
+        <Input
+          label="Вес, кг"
+          type="number"
+          min={0}
+          step={0.5}
+          value={weight}
+          onChange={(event) => setWeight(event.target.value)}
+          placeholder="—"
+        />
       </div>
     </Modal>
   )
 }
+
+export { IconAlert }

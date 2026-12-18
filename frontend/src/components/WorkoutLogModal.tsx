@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { TrainingDay } from '../api'
 import { logClientWorkout } from '../api'
-import { Modal } from './AppShell'
+import { Alert, Badge, Button, Modal, Text } from './ui'
 import { ToastStack } from './Toast'
 import { useToast } from './useToast'
 import { IconCheck, IconClock } from './icons'
@@ -22,80 +22,67 @@ interface EntryState {
   notes: string
 }
 
-const initialEntry = (
-  sets: number | null,
-  reps: string | null,
-  weight: number | null
-): EntryState => ({
+const initialEntry = (sets: number | null, reps: string | null, weight: number | null): EntryState => ({
   sets_done: sets ?? 0,
   reps_done: reps ?? '',
   weight_kg: weight !== null && weight !== undefined ? String(weight) : '',
   notes: '',
 })
 
-export function WorkoutLogModal({
-  open,
-  planId,
-  day,
-  onClose,
-  onSaved,
-}: Props) {
+const EMPTY_TIMER = { active: false, remaining: 0, label: '' }
+
+/** Журнал фактического выполнения: подходы, повторы, веса и таймер отдыха. */
+export function WorkoutLogModal({ open, planId, day, onClose, onSaved }: Props) {
   const [toasts, toast] = useToast()
   const [entries, setEntries] = useState<Record<number, EntryState>>({})
   const [isSaving, setIsSaving] = useState(false)
-  const [timer, setTimer] = useState<{
-    active: boolean
-    remaining: number
-    label: string
-  }>({
-    active: false,
-    remaining: 0,
-    label: '',
-  })
+  const [timer, setTimer] = useState(EMPTY_TIMER)
 
-  // Инициализация entries при открытии другого дня
-  useEffect(() => {
-    if (!open || !day) return
-    const init: Record<number, EntryState> = {}
-    for (const ex of day.exercises) {
-      init[ex.exercise_variant_id] = initialEntry(
-        ex.sets,
-        ex.reps,
-        ex.weight_kg ?? null
-      )
+  // При открытии другого дня стартовые значения пересчитываются во время рендера
+  // (паттерн «adjust state when props change»), без setState в эффекте.
+  const currentKey = open && day ? String(day.index) : null
+  const [loadedKey, setLoadedKey] = useState<string | null>(null)
+  if (currentKey !== loadedKey) {
+    setLoadedKey(currentKey)
+    if (day) {
+      const init: Record<number, EntryState> = {}
+      for (const ex of day.exercises) {
+        init[ex.exercise_variant_id] = initialEntry(ex.sets, ex.reps, ex.weight_kg ?? null)
+      }
+      setEntries(init)
     }
-    setEntries(init)
-    setTimer({ active: false, remaining: 0, label: '' })
-  }, [open, day])
+    setTimer(EMPTY_TIMER)
+  }
 
-  // Таймер отдыха
+  // Таймер отдыха: тик уменьшает остаток, ноль завершает таймер в том же колбэке.
+  const active = timer.active
+  const remaining = timer.remaining
+
   useEffect(() => {
-    if (!timer.active) return
-    if (timer.remaining <= 0) {
-      toast.success('Отдых завершён — можно продолжать')
-      setTimer({ active: false, remaining: 0, label: '' })
-      return
-    }
-    const t = window.setTimeout(
-      () => setTimer((prev) => ({ ...prev, remaining: prev.remaining - 1 })),
-      1000
-    )
+    if (!active) return
+    const t = window.setTimeout(() => {
+      setTimer((prev) => {
+        if (prev.remaining <= 1) {
+          return EMPTY_TIMER
+        }
+        return { ...prev, remaining: prev.remaining - 1 }
+      })
+    }, 1000)
+    return () => window.clearTimeout(t)
+  }, [active, remaining])
+
+  // Сообщение о завершении отдыха — из колбэка отложенной задачи, не в рендере.
+  const label = timer.label
+  useEffect(() => {
+    if (active || !label) return
+    const t = window.setTimeout(() => toast.success('Отдых завершён — можно продолжать'), 0)
     return () => window.clearTimeout(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [timer])
+  }, [active])
 
   const updateEntry = (variantId: number, patch: Partial<EntryState>) => {
-    setEntries((prev) => ({
-      ...prev,
-      [variantId]: { ...prev[variantId], ...patch },
-    }))
+    setEntries((prev) => ({ ...prev, [variantId]: { ...prev[variantId], ...patch } }))
   }
-
-  const startRest = (seconds: number, label: string) => {
-    setTimer({ active: true, remaining: seconds, label })
-  }
-
-  const skipRest = () => setTimer({ active: false, remaining: 0, label: '' })
 
   const save = async () => {
     if (!planId || !day) return
@@ -105,9 +92,7 @@ export function WorkoutLogModal({
         plan_id: planId,
         day_index: day.index,
         entries: day.exercises.map((ex) => {
-          const e =
-            entries[ex.exercise_variant_id] ??
-            initialEntry(ex.sets, ex.reps, ex.weight_kg ?? null)
+          const e = entries[ex.exercise_variant_id] ?? initialEntry(ex.sets, ex.reps, ex.weight_kg ?? null)
           return {
             exercise_variant_id: ex.exercise_variant_id,
             sets_done: e.sets_done > 0 ? e.sets_done : null,
@@ -129,14 +114,11 @@ export function WorkoutLogModal({
     }
   }
 
-  const totalPlanned = useMemo(
-    () => (day?.exercises ?? []).reduce((s, ex) => s + (ex.sets ?? 0), 0),
-    [day]
-  )
-  const totalDone = useMemo(
-    () => Object.values(entries).reduce((s, e) => s + e.sets_done, 0),
-    [entries]
-  )
+  const totalPlanned = (day?.exercises ?? []).reduce((s, ex) => s + (ex.sets ?? 0), 0)
+  const totalDone = Object.values(entries).reduce((s, e) => s + e.sets_done, 0)
+
+  const fieldClass =
+    'h-10 w-full rounded-lg border border-border bg-surface px-2.5 text-sm outline-none focus:border-primary focus:ring-[3px] focus:ring-primary/25'
 
   return (
     <>
@@ -144,157 +126,127 @@ export function WorkoutLogModal({
 
       <Modal
         open={open && day !== null}
-        title={
-          day
-            ? `Тренировка · ${WEEKDAYS_FULL[day.day_of_week - 1]}`
-            : 'Тренировка'
-        }
-        description={
-          day ? `${day.focus} · ${day.exercises.length} упражнений` : undefined
-        }
+        title={day ? `Тренировка · ${WEEKDAYS_FULL[day.day_of_week - 1]}` : 'Тренировка'}
+        description={day ? `${day.focus} · ${day.exercises.length} упражнений` : undefined}
         onClose={onClose}
         footer={
           <>
-            <button type="button" className="btn-secondary" onClick={onClose}>
+            <Button variant="outline" onClick={onClose}>
               Отмена
-            </button>
-            <button
-              type="button"
-              className="btn-primary"
-              onClick={save}
-              disabled={isSaving}
-            >
-              <IconCheck size={15} />
-              {isSaving
-                ? 'Сохраняем…'
-                : `Завершить (${totalDone}/${totalPlanned} сетов)`}
-            </button>
+            </Button>
+            <Button leadingIcon={<IconCheck size={15} />} onClick={save} loading={isSaving}>
+              {`Завершить (${totalDone}/${totalPlanned} сетов)`}
+            </Button>
           </>
         }
       >
         {!day ? null : (
           <div className="space-y-4">
             {timer.active ? (
-              <div className="flex items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3">
-                <IconClock size={18} className="text-emerald-600" />
-                <div className="flex-1">
-                  <p className="text-sm font-semibold text-emerald-900">
-                    Отдых {timer.remaining} с · {timer.label}
-                  </p>
-                  <p className="text-xs text-emerald-700">
-                    Следующий подход — после сигнала
-                  </p>
+              <Alert tone="success">
+                <div className="flex items-center gap-3">
+                  <IconClock size={18} />
+                  <div className="flex-1">
+                    <Text variant="body" className="font-semibold">
+                      Отдых {timer.remaining} с · {timer.label}
+                    </Text>
+                    <Text variant="caption">Следующий подход — после сигнала</Text>
+                  </div>
+                  <Button variant="outline" size="sm" onClick={() => setTimer(EMPTY_TIMER)}>
+                    Пропустить
+                  </Button>
                 </div>
-                <button
-                  type="button"
-                  onClick={skipRest}
-                  className="btn-secondary btn-sm"
-                >
-                  Пропустить
-                </button>
-              </div>
+              </Alert>
             ) : null}
 
             <div className="max-h-[60vh] space-y-3 overflow-y-auto pr-1">
               {day.exercises.map((ex, exIdx) => {
-                const e =
-                  entries[ex.exercise_variant_id] ??
-                  initialEntry(ex.sets, ex.reps, ex.weight_kg ?? null)
+                const e = entries[ex.exercise_variant_id] ?? initialEntry(ex.sets, ex.reps, ex.weight_kg ?? null)
                 const rir = parseRir(ex.intensity_note)
                 const rest = ex.rest_sec ?? 90
                 return (
-                  <div
-                    key={`${ex.exercise_variant_id}-${exIdx}`}
-                    className="rounded-xl border border-slate-200 p-4"
-                  >
+                  <div key={`${ex.exercise_variant_id}-${exIdx}`} className="rounded-lg border border-border p-4">
                     <div className="mb-2 flex items-start justify-between gap-3">
                       <div>
-                        <p className="font-semibold text-slate-900">
+                        <Text variant="body" className="font-semibold">
                           {ex.exercise_name}
-                        </p>
+                        </Text>
                         <div className="mt-1 flex flex-wrap gap-1.5">
-                          <span className="chip">
+                          <Badge tone="outline">
                             план: {ex.sets} × {ex.reps}
-                          </span>
-                          {rir !== null ? (
-                            <span className="chip">RIR {rir}</span>
-                          ) : null}
-                          <span className="chip">отдых {rest} с</span>
+                          </Badge>
+                          {rir !== null ? <Badge tone="neutral">RIR {rir}</Badge> : null}
+                          <Badge tone="neutral">отдых {rest} с</Badge>
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => startRest(rest, ex.exercise_name)}
-                        className="btn-ghost btn-sm whitespace-nowrap"
-                        title="Запустить таймер отдыха"
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        leadingIcon={<IconClock size={14} />}
+                        onClick={() => setTimer({ active: true, remaining: rest, label: ex.exercise_name })}
                       >
-                        <IconClock size={14} />
                         Отдых
-                      </button>
+                      </Button>
                     </div>
 
                     <div className="mt-3 grid grid-cols-3 gap-2">
-                      <div>
-                        <label className="label text-xs">Подходов</label>
+                      <label className="flex flex-col gap-1">
+                        <Text variant="caption" as="span">
+                          Подходов
+                        </Text>
                         <input
                           type="number"
                           min={0}
                           max={20}
                           value={e.sets_done}
                           onChange={(ev) =>
-                            updateEntry(ex.exercise_variant_id, {
-                              sets_done: Number(ev.target.value),
-                            })
+                            updateEntry(ex.exercise_variant_id, { sets_done: Number(ev.target.value) })
                           }
-                          className="input"
+                          className={fieldClass}
                         />
-                      </div>
-                      <div>
-                        <label className="label text-xs">Повторы</label>
+                      </label>
+                      <label className="flex flex-col gap-1">
+                        <Text variant="caption" as="span">
+                          Повторы
+                        </Text>
                         <input
-                          className="input"
                           value={e.reps_done}
                           onChange={(ev) =>
-                            updateEntry(ex.exercise_variant_id, {
-                              reps_done: ev.target.value,
-                            })
+                            updateEntry(ex.exercise_variant_id, { reps_done: ev.target.value })
                           }
                           placeholder="10-10-8"
+                          className={fieldClass}
                         />
-                      </div>
-                      <div>
-                        <label className="label text-xs">Вес, кг</label>
+                      </label>
+                      <label className="flex flex-col gap-1">
+                        <Text variant="caption" as="span">
+                          Вес, кг
+                        </Text>
                         <input
                           type="number"
                           step={0.5}
                           min={0}
-                          className="input"
                           value={e.weight_kg}
                           onChange={(ev) =>
-                            updateEntry(ex.exercise_variant_id, {
-                              weight_kg: ev.target.value,
-                            })
+                            updateEntry(ex.exercise_variant_id, { weight_kg: ev.target.value })
                           }
                           placeholder="—"
+                          className={fieldClass}
                         />
-                      </div>
+                      </label>
                     </div>
 
-                    <div className="mt-2">
-                      <label className="label text-xs">
+                    <label className="mt-2 flex flex-col gap-1">
+                      <Text variant="caption" as="span">
                         Заметка (опционально)
-                      </label>
+                      </Text>
                       <input
-                        className="input"
                         value={e.notes}
-                        onChange={(ev) =>
-                          updateEntry(ex.exercise_variant_id, {
-                            notes: ev.target.value,
-                          })
-                        }
+                        onChange={(ev) => updateEntry(ex.exercise_variant_id, { notes: ev.target.value })}
                         placeholder="Тяжело дался последний подход"
+                        className={fieldClass}
                       />
-                    </div>
+                    </label>
                   </div>
                 )
               })}

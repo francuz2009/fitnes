@@ -31,6 +31,13 @@ export const IconUsers = (p: IconProps) => (
   </svg>
 )
 
+export const IconUser = (p: IconProps) => (
+  <svg {...base(p)}>
+    <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2" />
+    <circle cx="12" cy="7" r="4" />
+  </svg>
+)
+
 export const IconCalendar = (p: IconProps) => (
   <svg {...base(p)}>
     <rect x="3.5" y="5" width="17" height="15.5" rx="2.5" />
@@ -74,6 +81,12 @@ export const IconInfo = (p: IconProps) => (
 export const IconChevronRight = (p: IconProps) => (
   <svg {...base(p)}>
     <path d="M9 5l7 7-7 7" />
+  </svg>
+)
+
+export const IconChevronLeft = (p: IconProps) => (
+  <svg {...base(p)}>
+    <path d="M15 19l-7-7 7-7" />
   </svg>
 )
 
@@ -174,5 +187,40 @@ export const IconPencil = (p: IconProps) => (
 export const IconArrowLeft = (p: IconProps) => (
   <svg {...base(p)}>
     <path d="M19 12H5M11 6l-6 6 6 6" />
+  </svg>
+)
+
+export const IconMail = (p: IconProps) => (
+  <svg {...base(p)}>
+    <rect x="2" y="4" width="20" height="16" rx="2" />
+    <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" />
+  </svg>
+)
+
+export const IconLock = (p: IconProps) => (
+  <svg {...base(p)}>
+    <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+    <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+  </svg>
+)
+
+export const IconMenu = (p: IconProps) => (
+  <svg {...base(p)}>
+    <line x1="4" y1="6" x2="20" y2="6" />
+    <line x1="4" y1="12" x2="20" y2="12" />
+    <line x1="4" y1="18" x2="20" y2="18" />
+  </svg>
+)
+
+export const IconTimer = (p: IconProps) => (
+  <svg {...base(p)}>
+    <circle cx="12" cy="13" r="7.5" />
+    <path d="M12 9.5V13l2.5 1.5M9.5 2.5h5" />
+  </svg>
+)
+
+export const IconRefresh = (p: IconProps) => (
+  <svg {...base(p)}>
+    <path d="M20 11a8 8 0 1 0-2.3 6.3M20 4.5V11h-6.5" />
   </svg>
 )

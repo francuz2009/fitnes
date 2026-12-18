@@ -8,16 +8,11 @@ import {
   logout,
   postPlanComment,
 } from '../api'
-import type {
-  PlanComment,
-  PlanFull,
-  PlanSummary,
-  PlannedExercise,
-  TrainingDay,
-} from '../api'
-import { AppShell, EmptyState, Spinner } from '../components/AppShell'
+import type { PlanComment, PlanFull, PlanSummary, PlannedExercise, TrainingDay } from '../api'
+import { AppShell } from '../components/AppShell'
 import { ToastStack } from '../components/Toast'
 import { useToast } from '../components/useToast'
+import { Badge, Button, Card, Progress, Text, Textarea } from '../components/ui'
 import {
   IconCalendar,
   IconCheck,
@@ -27,16 +22,20 @@ import {
 } from '../components/icons'
 import {
   WEEKDAYS,
-  focusAccent,
   formatDate,
   formatDateTime,
   parseRir,
   planVolume,
   totalSets,
 } from '../lib/plan'
-import { WorkoutLogModal } from '../components/WorkoutLogModal'
 import { groupPlansByMesocycle } from '../lib/plan'
-import { MesocycleGroup } from '../components/MesocycleGroup'
+import { WorkoutLogModal } from '../components/WorkoutLogModal'
+
+const focusTone: Record<string, string> = {
+  'Всё тело A': 'from-emerald-500 to-teal-600',
+  'Всё тело B': 'from-sky-500 to-indigo-600',
+  'Всё тело C': 'from-violet-500 to-fuchsia-600',
+}
 
 export default function ClientDashboard() {
   const navigate = useNavigate()
@@ -49,12 +48,8 @@ export default function ClientDashboard() {
   const [commentText, setCommentText] = useState('')
   const [isLoading, setIsLoading] = useState(true)
   const [isSending, setIsSending] = useState(false)
-  const [logDay, setLogDay] = useState<
-    (TrainingDay & { index: number }) | null
-  >(null)
-  const [loggedSessionIds, setLoggedSessionIds] = useState<Set<string>>(
-    new Set()
-  )
+  const [logDay, setLogDay] = useState<(TrainingDay & { index: number }) | null>(null)
+  const [commentTarget, setCommentTarget] = useState<number | null>(null)
 
   const handleLogout = () => {
     logout()
@@ -100,12 +95,10 @@ export default function ClientDashboard() {
 
   const volume = planVolume(selected)
   const trainingDays = useMemo(
-    () =>
-      (selected?.plan_data.days ?? []).filter(
-        (day) => day.exercises.length > 0
-      ),
+    () => (selected?.plan_data.days ?? []).filter((day) => day.exercises.length > 0),
     [selected]
   )
+  const groups = useMemo(() => groupPlansByMesocycle(plans), [plans])
 
   const sendComment = async (exercise?: PlannedExercise) => {
     if (!selected || !commentText.trim()) return
@@ -113,10 +106,11 @@ export default function ClientDashboard() {
     try {
       const created = await postPlanComment(selected.id, {
         comment_text: commentText.trim(),
-        exercise_variant_id: exercise?.exercise_variant_id ?? null,
+        exercise_variant_id: exercise?.exercise_variant_id ?? commentTarget,
       })
       setComments((prev) => [...prev, created])
       setCommentText('')
+      setCommentTarget(null)
       toast.success('Комментарий отправлен тренеру')
     } catch {
       toast.error('Не удалось отправить комментарий')
@@ -126,6 +120,9 @@ export default function ClientDashboard() {
   }
 
   if (!user) return null
+
+  const completedDays = selected?.plan_data.completed_days ?? {}
+  const doneCount = trainingDays.filter((day) => completedDays[String(day.day_of_week - 1)]).length
 
   return (
     <>
@@ -137,6 +134,7 @@ export default function ClientDashboard() {
         onLogout={handleLogout}
       >
         <ToastStack messages={toasts} onDismiss={toast.dismiss} />
+
         {selected ? (
           <WorkoutLogModal
             open={logDay !== null}
@@ -144,31 +142,35 @@ export default function ClientDashboard() {
             day={logDay}
             onClose={() => setLogDay(null)}
             onSaved={async () => {
-              toast.success(
-                'Тренировка записана — отметка «Выполнено» появится на карточке'
-              )
+              toast.success('Тренировка записана — отметка «Выполнено» появится на карточке')
               if (selected) await openPlan(selected.id)
             }}
           />
         ) : null}
 
         {isLoading ? (
-          <Spinner label="Загружаем планы…" />
+          <div className="py-16 text-center text-sm text-muted-foreground">Загружаем планы…</div>
         ) : plans.length === 0 ? (
-          <EmptyState
-            title="Планов пока нет"
-            description="Как только тренер утвердит первую программу, она появится здесь."
-          />
+          <Card className="flex flex-col items-center gap-2 px-6 py-12 text-center">
+            <Text as="h2" variant="heading">
+              Планов пока нет
+            </Text>
+            <Text variant="body-sm" className="max-w-sm">
+              Как только тренер утвердит первую программу, она появится здесь.
+            </Text>
+          </Card>
         ) : (
           <div className="grid gap-6 lg:grid-cols-[280px_minmax(0,1fr)]">
-            <aside className="space-y-2">
-              <p className="label">Мои планы · {plans.length}</p>
-              {groupPlansByMesocycle(plans).map((group, idx) => (
-                <div key={group.mesocycleId ?? `single-${idx}`}>
+            <aside className="space-y-3">
+              <Text variant="caption" className="uppercase tracking-wide">
+                Мои планы · {plans.length}
+              </Text>
+              {groups.map((group, idx) => (
+                <div key={group.mesocycleId ?? `single-${idx}`} className="space-y-1">
                   {group.mesocycleId ? (
-                    <p className="mb-1 text-xs font-semibold text-slate-400">
-                      Блок {idx + 1}
-                    </p>
+                    <Text variant="caption" className="px-1">
+                      Блок {idx + 1} · {group.weeksDone} из {group.weeksTotal} утверждено
+                    </Text>
                   ) : null}
                   {group.weeks.map((plan) => {
                     const active = selected?.id === plan.id
@@ -177,19 +179,18 @@ export default function ClientDashboard() {
                         key={plan.id}
                         type="button"
                         onClick={() => openPlan(plan.id)}
-                        className={`mb-1 w-full rounded-xl border px-4 py-3 text-left transition ${
+                        aria-current={active ? 'true' : undefined}
+                        className={`w-full rounded-xl border px-4 py-3 text-left transition ${
                           active
-                            ? 'border-emerald-400 bg-emerald-50/70 shadow-sm'
-                            : 'border-slate-200 bg-white hover:border-slate-300'
+                            ? 'border-primary/60 bg-primary-soft shadow-xs'
+                            : 'border-border bg-surface hover:border-primary/30'
                         }`}
                       >
-                        <span className="block text-sm font-semibold text-slate-800">
-                          {plan.mesocycle_week
-                            ? `Неделя ${plan.mesocycle_week} · `
-                            : ''}
+                        <span className="block text-sm font-semibold text-foreground">
+                          {plan.mesocycle_week ? `Неделя ${plan.mesocycle_week} · ` : ''}
                           {formatDate(plan.week_start_date)}
                         </span>
-                        <span className="mt-0.5 block text-xs text-slate-500">
+                        <span className="mt-0.5 block text-xs text-muted-foreground">
                           Утверждён {formatDate(plan.approved_at)}
                         </span>
                       </button>
@@ -198,159 +199,127 @@ export default function ClientDashboard() {
                 </div>
               ))}
             </aside>
+
             <section className="space-y-4">
               {!selected ? (
-                <EmptyState title="Выберите план" />
+                <Card className="p-8 text-center text-sm text-muted-foreground">Выберите план</Card>
               ) : (
                 <>
-                  <div className="card overflow-hidden">
+                  <Card className="overflow-hidden">
                     <div className="flex flex-wrap items-center gap-3 bg-gradient-to-r from-emerald-600 to-teal-700 px-5 py-5 text-white">
                       <div className="flex-1">
-                        <p className="text-xs uppercase tracking-wide text-emerald-100">
+                        <Text variant="caption" className="text-emerald-100">
                           Программа клиента
-                        </p>
-                        <p className="font-display text-xl font-extrabold">
+                        </Text>
+                        <Text as="p" variant="display-sm" className="text-white">
                           План от {formatDate(selected.week_start_date)}
-                        </p>
+                        </Text>
                       </div>
-                      <span className="badge bg-white/15 text-white ring-1 ring-white/25">
+                      <Badge tone="inverse">
                         <IconCheck size={12} /> Утверждён
-                      </span>
+                      </Badge>
                     </div>
-                    <div className="grid grid-cols-2 gap-px bg-slate-100 sm:grid-cols-4">
-                      <Metric
-                        icon={<IconCalendar size={15} />}
-                        label="Тренировок"
-                        value={volume.trainingDays}
-                      />
-                      <Metric
-                        icon={<IconDumbbell size={15} />}
-                        label="Упражнений"
-                        value={volume.exercises}
-                      />
-                      <Metric
-                        icon={<IconTrending size={15} />}
-                        label="Сетов"
-                        value={volume.sets}
-                      />
-                      <Metric
-                        icon={<IconClock size={15} />}
-                        label="Минут"
-                        value={volume.minutes}
-                      />
+                    <div className="grid grid-cols-2 divide-x divide-border/60 sm:grid-cols-4">
+                      <Metric icon={<IconCalendar size={15} />} label="Тренировок" value={volume.trainingDays} />
+                      <Metric icon={<IconDumbbell size={15} />} label="Упражнений" value={volume.exercises} />
+                      <Metric icon={<IconTrending size={15} />} label="Сетов" value={volume.sets} />
+                      <Metric icon={<IconClock size={15} />} label="Минут" value={volume.minutes} />
                     </div>
-                  </div>
+                    <div className="border-t border-border/60 px-5 py-3">
+                      <div className="mb-1.5 flex items-center justify-between">
+                        <Text variant="caption">Выполнено тренировок</Text>
+                        <Text variant="mono">
+                          {doneCount} / {trainingDays.length}
+                        </Text>
+                      </div>
+                      <Progress value={doneCount} max={Math.max(1, trainingDays.length)} label="Выполнено дней" />
+                    </div>
+                  </Card>
 
                   {trainingDays.map((day) => {
                     const dayIndex = day.day_of_week - 1
-                    const completion =
-                      selected.plan_data.completed_days?.[String(dayIndex)]
-                    const isCompleted = !!completion
+                    const completion = completedDays[String(dayIndex)]
+                    const isCompleted = Boolean(completion)
 
                     return (
-                      <article
-                        key={day.day_of_week}
-                        className="card overflow-hidden"
-                      >
+                      <Card key={day.day_of_week} className="overflow-hidden">
                         <div
                           className={`flex items-center gap-3 bg-gradient-to-r px-5 py-3 text-white ${
-                            focusAccent[day.focus] ??
-                            'from-slate-500 to-slate-700'
+                            focusTone[day.focus] ?? 'from-slate-500 to-slate-700'
                           }`}
                         >
-                          <span className="grid h-9 w-9 place-items-center rounded-xl bg-white/15 text-sm font-bold">
+                          <span className="grid h-9 w-9 place-items-center rounded-lg bg-white/15 text-sm font-bold">
                             {WEEKDAYS[day.day_of_week - 1]}
                           </span>
-                          <div>
-                            <p className="font-display text-base font-bold">
+                          <div className="flex-1">
+                            <Text variant="heading" className="text-white">
                               {day.focus}
-                            </p>
-                            <p className="text-xs text-white/80">
-                              {day.exercises.length} упражнений ·{' '}
-                              {totalSets(day.exercises)} сетов
-                            </p>
+                            </Text>
+                            <Text variant="caption" className="text-white/80">
+                              {day.exercises.length} упражнений · {totalSets(day.exercises)} сетов
+                            </Text>
                           </div>
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-3 border-b border-slate-100 px-5 py-3">
+                        <div className="flex flex-wrap items-center gap-3 border-b border-border/60 px-5 py-3">
                           {isCompleted ? (
                             <>
-                              <span className="badge inline-flex items-center gap-1 bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200">
+                              <Badge tone="success">
                                 <IconCheck size={12} />
-                                Выполнено ·{' '}
-                                {formatDateTime(completion.performed_at)}
-                              </span>
-                              <span className="text-xs text-slate-500">
-                                {completion.exercise_count} упражнений
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setLogDay({ ...day, index: dayIndex })
-                                }
-                                className="btn-secondary btn-sm ml-auto"
+                                Выполнено · {formatDateTime(completion.performed_at)}
+                              </Badge>
+                              <Text variant="caption">{completion.exercise_count} упражнений</Text>
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                className="ml-auto"
+                                onClick={() => setLogDay({ ...day, index: dayIndex })}
                               >
                                 Повторить
-                              </button>
+                              </Button>
                             </>
                           ) : (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setLogDay({ ...day, index: dayIndex })
-                              }
-                              className="btn-primary btn-sm"
-                            >
-                              🏋️ Начать тренировку
-                            </button>
+                            <Button size="sm" onClick={() => setLogDay({ ...day, index: dayIndex })}>
+                              Начать тренировку
+                            </Button>
                           )}
                         </div>
 
-                        <ul className="divide-y divide-slate-100">
+                        <ul className="divide-y divide-border/60">
                           {day.exercises.map((exercise, index) => {
                             const rir = parseRir(exercise.intensity_note)
                             return (
-                              <li
-                                key={`${exercise.exercise_variant_id}-${index}`}
-                                className="px-5 py-3.5"
-                              >
+                              <li key={`${exercise.exercise_variant_id}-${index}`} className="px-5 py-3.5">
                                 <div className="flex items-start gap-3">
-                                  <span className="mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-slate-100 text-xs font-bold text-slate-500">
+                                  <span className="mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-md bg-muted text-xs font-bold text-muted-foreground">
                                     {index + 1}
                                   </span>
                                   <div className="min-w-0 flex-1">
-                                    <p className="font-semibold text-slate-900">
+                                    <Text variant="body" className="font-semibold">
                                       {exercise.exercise_name}
-                                    </p>
+                                    </Text>
                                     <div className="mt-1 flex flex-wrap gap-1.5">
-                                      <span className="chip">
+                                      <Badge tone="outline">
                                         {exercise.sets} × {exercise.reps}
-                                      </span>
-                                      {rir !== null ? (
-                                        <span className="chip">RIR {rir}</span>
-                                      ) : null}
-                                      <span className="chip">
-                                        {exercise.rest_sec} с отдых
-                                      </span>
+                                      </Badge>
+                                      {rir !== null ? <Badge tone="neutral">RIR {rir}</Badge> : null}
+                                      <Badge tone="neutral">{exercise.rest_sec} с отдых</Badge>
                                       {exercise.weight_kg ? (
-                                        <span className="chip border-emerald-200 bg-emerald-50 text-emerald-700">
-                                          {exercise.weight_kg} кг
-                                        </span>
+                                        <Badge tone="primary">{exercise.weight_kg} кг</Badge>
                                       ) : null}
                                     </div>
                                     {exercise.rationale ? (
-                                      <p className="mt-1.5 text-xs leading-relaxed text-slate-500">
+                                      <Text variant="body-sm" className="mt-1.5">
                                         {exercise.rationale}
-                                      </p>
+                                      </Text>
                                     ) : null}
                                     <button
                                       type="button"
-                                      onClick={() =>
-                                        setCommentText(
-                                          `По «${exercise.exercise_name}»: `
-                                        )
-                                      }
-                                      className="mt-1.5 text-xs font-semibold text-emerald-700 hover:underline"
+                                      onClick={() => {
+                                        setCommentTarget(exercise.exercise_variant_id)
+                                        setCommentText(`По «${exercise.exercise_name}»: `)
+                                      }}
+                                      className="mt-1.5 text-xs font-semibold text-primary hover:underline"
                                     >
                                       Обсудить упражнение с тренером
                                     </button>
@@ -360,57 +329,52 @@ export default function ClientDashboard() {
                             )
                           })}
                         </ul>
-                      </article>
+                      </Card>
                     )
                   })}
-                  <article className="card p-5">
-                    <h3 className="font-display text-base font-bold text-slate-900">
+
+                  <Card className="p-5">
+                    <Text as="h3" variant="heading">
                       Комментарий тренеру
-                    </h3>
-                    <p className="mt-1 text-sm text-slate-500">
-                      Как прошла тренировка? Что было тяжело — учтём при
-                      следующей генерации.
-                    </p>
-                    <textarea
-                      value={commentText}
-                      onChange={(event) => setCommentText(event.target.value)}
-                      rows={3}
-                      className="input mt-3 resize-none"
-                      placeholder="Например: тяжело дался жим лёжа, колено не беспокоило"
-                    />
+                    </Text>
+                    <Text variant="body-sm" className="mt-1">
+                      Как прошла тренировка? Что было тяжело — учтём при следующей генерации.
+                    </Text>
+                    <div className="mt-3">
+                      <Textarea
+                        value={commentText}
+                        onChange={(event) => setCommentText(event.target.value)}
+                        rows={3}
+                        placeholder="Например: тяжело дался жим лёжа, колено не беспокоило"
+                        aria-label="Комментарий тренеру"
+                      />
+                    </div>
                     <div className="mt-3 flex justify-end">
-                      <button
-                        type="button"
-                        onClick={() => sendComment()}
-                        disabled={!commentText.trim() || isSending}
-                        className="btn-primary"
-                      >
-                        {isSending ? 'Отправляем…' : 'Отправить'}
-                      </button>
+                      <Button onClick={() => sendComment()} loading={isSending} disabled={!commentText.trim()}>
+                        Отправить
+                      </Button>
                     </div>
 
                     {comments.length > 0 ? (
-                      <div className="mt-5 border-t border-slate-100 pt-4">
-                        <p className="label">История комментариев</p>
-                        <ul className="space-y-3">
+                      <div className="mt-5 border-t border-border/60 pt-4">
+                        <Text variant="caption" className="mb-2 uppercase tracking-wide">
+                          История комментариев
+                        </Text>
+                        <ul className="space-y-2">
                           {comments.map((comment) => (
-                            <li
-                              key={comment.id}
-                              className="rounded-xl bg-slate-50 p-3"
-                            >
-                              <p className="text-xs font-semibold text-slate-700">
-                                {comment.author_name} ·{' '}
-                                {formatDateTime(comment.created_at)}
-                              </p>
-                              <p className="mt-1 text-sm text-slate-600">
+                            <li key={comment.id} className="rounded-lg bg-muted/60 p-3">
+                              <Text variant="caption" className="font-semibold text-foreground">
+                                {comment.author_name} · {formatDateTime(comment.created_at)}
+                              </Text>
+                              <Text variant="body" className="mt-1">
                                 {comment.comment_text}
-                              </p>
+                              </Text>
                             </li>
                           ))}
                         </ul>
                       </div>
                     ) : null}
-                  </article>
+                  </Card>
                 </>
               )}
             </section>
@@ -421,26 +385,18 @@ export default function ClientDashboard() {
   )
 }
 
-function Metric({
-  icon,
-  label,
-  value,
-}: {
-  icon: React.ReactNode
-  label: string
-  value: number
-}) {
+function Metric({ icon, label, value }: { icon: React.ReactNode; label: string; value: number }) {
   return (
-    <div className="bg-white px-4 py-3">
-      <div className="flex items-center gap-1.5 text-slate-400">
+    <div className="px-4 py-3">
+      <div className="flex items-center gap-1.5 text-muted-foreground">
         {icon}
-        <span className="text-[11px] font-semibold uppercase tracking-wide">
+        <Text variant="caption" className="uppercase tracking-wide">
           {label}
-        </span>
+        </Text>
       </div>
-      <p className="mt-1 text-xl font-extrabold tabular-nums text-slate-900">
+      <Text as="p" variant="display-sm" className="mt-1 tabular-nums">
         {value}
-      </p>
+      </Text>
     </div>
   )
 }
