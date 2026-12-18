@@ -1,7 +1,15 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { login, register, getTrainers, getCurrentUser } from '../api'
-import { IconAlert, IconSparkles, IconTrending, IconUsers } from '../components/icons'
+import { Alert, Button, Input, Select, Text } from '../components/ui'
+import {
+  IconSparkles,
+  IconTrending,
+  IconUsers,
+  IconMail,
+  IconLock,
+  IconUser,
+} from '../components/icons'
 
 type Mode = 'login' | 'register'
 type Trainer = { id: number; full_name: string }
@@ -57,6 +65,7 @@ export default function AuthPage() {
       } else {
         if (role === 'client' && !trainerId) {
           setError('Выберите тренера из списка')
+          setIsLoading(false)
           return
         }
         await register(email, password, fullName, role, trainerId)
@@ -71,28 +80,32 @@ export default function AuthPage() {
   }
 
   return (
-    <div className="app-shell flex min-h-screen items-center justify-center px-4 py-10">
-      <div className="grid w-full max-w-5xl overflow-hidden rounded-3xl border border-slate-200/70 bg-white shadow-[0_24px_80px_-32px_rgb(15_23_42_/_0.35)] lg:grid-cols-[1.1fr_1fr]">
-        <aside className="relative hidden flex-col justify-between gap-8 bg-gradient-to-br from-emerald-600 via-teal-600 to-slate-900 p-10 text-white lg:flex">
+    <div className="surface-gradient flex min-h-screen items-center justify-center bg-background px-4 py-10">
+      <div className="grid w-full max-w-5xl overflow-hidden rounded-2xl border border-border bg-surface shadow-xl lg:grid-cols-[1.1fr_1fr]">
+        <aside className="relative hidden flex-col justify-between gap-8 bg-gradient-to-br from-emerald-600 via-teal-700 to-slate-800 p-10 text-white lg:flex">
           <div>
             <BrandLogo />
-            <h1 className="mt-10 font-display text-3xl font-extrabold leading-tight">
+            <Text as="h1" variant="display-md" className="mt-10 leading-tight text-white">
               Персональные тренировочные планы с контролем тренера
-            </h1>
-            <p className="mt-3 max-w-sm text-sm text-emerald-50/90">
-              ИИ предлагает — база упражнений ограничивает — тренер утверждает,
-              а система учится на каждом решении.
-            </p>
+            </Text>
+            <Text as="p" variant="body-sm" className="mt-3 max-w-sm text-white/80">
+              ИИ предлагает — база упражнений ограничивает — тренер утверждает, а система учится на
+              каждом решении.
+            </Text>
           </div>
           <ul className="space-y-4">
             {highlights.map(({ Icon, title, text }) => (
               <li key={title} className="flex gap-3">
-                <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-white/15">
+                <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-white/15">
                   <Icon size={18} />
                 </span>
                 <div>
-                  <p className="text-sm font-semibold">{title}</p>
-                  <p className="text-xs text-emerald-50/80">{text}</p>
+                  <Text as="p" variant="body" className="font-semibold text-white">
+                    {title}
+                  </Text>
+                  <Text as="p" variant="caption" className="text-white/70">
+                    {text}
+                  </Text>
                 </div>
               </li>
             ))}
@@ -104,7 +117,7 @@ export default function AuthPage() {
             <BrandLogo dark />
           </div>
 
-          <div className="mb-6 inline-flex rounded-xl bg-slate-100 p-1">
+          <div className="mb-6 inline-flex rounded-xl bg-muted p-1">
             {(['login', 'register'] as Mode[]).map((item) => (
               <button
                 key={item}
@@ -113,8 +126,9 @@ export default function AuthPage() {
                   setMode(item)
                   setError('')
                 }}
+                aria-pressed={mode === item}
                 className={`rounded-lg px-4 py-1.5 text-sm font-semibold transition ${
-                  mode === item ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'
+                  mode === item ? 'bg-surface text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground'
                 }`}
               >
                 {item === 'login' ? 'Вход' : 'Регистрация'}
@@ -122,126 +136,103 @@ export default function AuthPage() {
             ))}
           </div>
 
-          <h2 className="font-display text-2xl font-extrabold text-slate-900">
+          <Text as="h2" variant="display-md">
             {mode === 'login' ? 'С возвращением' : 'Создайте аккаунт'}
-          </h2>
-          <p className="mt-1 text-sm text-slate-500">
+          </Text>
+          <Text variant="body-sm" className="mt-1">
             {mode === 'login'
               ? 'Войдите, чтобы продолжить работу с планами.'
               : 'Пилотный доступ: 5 тренеров и 30 клиентов.'}
-          </p>
+          </Text>
 
           {error ? (
-            <div className="mt-5 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
-              <IconAlert size={16} className="mt-0.5" />
-              <span>{error}</span>
+            <div className="mt-5">
+              <Alert tone="danger">{error}</Alert>
             </div>
           ) : null}
 
-          <form onSubmit={submit} className="mt-6 space-y-4">
-            {mode === 'register' ? (
+          <form onSubmit={submit} className="mt-6 space-y-5">
+            {mode === 'register' && (
               <>
+                <Input
+                  label="ФИО"
+                  value={fullName}
+                  onChange={(event) => setFullName(event.target.value)}
+                  placeholder="Иванова Анна"
+                  autoComplete="name"
+                  required
+                  icon={<IconUser size={18} />}
+                />
+
                 <div>
-                  <label className="label" htmlFor="full-name">
-                    ФИО
-                  </label>
-                  <input
-                    id="full-name"
-                    className="input"
-                    value={fullName}
-                    onChange={(event) => setFullName(event.target.value)}
-                    placeholder="Иванова Анна"
-                    autoComplete="name"
-                    required
-                  />
-                </div>
-                <div>
-                  <label className="label" htmlFor="role">
+                  <Text variant="caption" className="mb-1.5 block">
                     Роль
-                  </label>
+                  </Text>
                   <div className="grid grid-cols-2 gap-2">
                     {(['trainer', 'client'] as const).map((value) => (
-                      <button
+                      <Button
                         key={value}
                         type="button"
+                        variant={role === value ? 'primary' : 'outline'}
+                        block
                         onClick={() => setRole(value)}
-                        className={`rounded-xl border px-4 py-2.5 text-sm font-semibold transition ${
-                          role === value
-                            ? 'border-emerald-500 bg-emerald-50 text-emerald-800'
-                            : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'
-                        }`}
+                        aria-pressed={role === value}
                       >
                         {value === 'trainer' ? 'Я тренер' : 'Я клиент'}
-                      </button>
+                      </Button>
                     ))}
                   </div>
                 </div>
-                {role === 'client' ? (
-                  <div>
-                    <label className="label" htmlFor="trainer">
-                      Ваш тренер
-                    </label>
-                    <select
-                      id="trainer"
-                      className="input"
-                      value={trainerId ?? ''}
-                      onChange={(event) =>
-                        setTrainerId(event.target.value ? Number(event.target.value) : null)
-                      }
-                      required
-                    >
-                      <option value="">— выберите тренера —</option>
-                      {trainers.map((trainer) => (
-                        <option key={trainer.id} value={trainer.id}>
-                          {trainer.full_name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                ) : null}
+
+                {role === 'client' && (
+                  <Select
+                    label="Ваш тренер"
+                    value={trainerId ?? ''}
+                    onChange={(event) => setTrainerId(event.target.value ? Number(event.target.value) : null)}
+                    required
+                  >
+                    <option value="">— выберите тренера —</option>
+                    {trainers.map((trainer) => (
+                      <option key={trainer.id} value={trainer.id}>
+                        {trainer.full_name}
+                      </option>
+                    ))}
+                  </Select>
+                )}
               </>
-            ) : null}
+            )}
 
-            <div>
-              <label className="label" htmlFor="email">
-                Email
-              </label>
-              <input
-                id="email"
-                type="email"
-                className="input"
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-                placeholder="trainer@example.com"
-                autoComplete="email"
-                required
-              />
-            </div>
-            <div>
-              <label className="label" htmlFor="password">
-                Пароль
-              </label>
-              <input
-                id="password"
-                type="password"
-                className="input"
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                placeholder="Минимум 6 символов"
-                autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
-                minLength={6}
-                required
-              />
-            </div>
+            <Input
+              label="Email"
+              type="email"
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+              placeholder="trainer@example.com"
+              autoComplete="email"
+              required
+              icon={<IconMail size={18} />}
+            />
 
-            <button type="submit" className="btn-primary w-full" disabled={isLoading}>
-              {isLoading ? 'Подождите…' : mode === 'login' ? 'Войти' : 'Создать аккаунт'}
-            </button>
+            <Input
+              label="Пароль"
+              type="password"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              placeholder="Минимум 6 символов"
+              autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+              minLength={6}
+              required
+              icon={<IconLock size={18} />}
+            />
+
+            <Button type="submit" size="lg" block loading={isLoading} className="mt-2">
+              {mode === 'login' ? 'Войти' : 'Создать аккаунт'}
+            </Button>
           </form>
 
-          <p className="mt-6 text-center text-xs text-slate-400">
+          <Text variant="caption" className="mt-6 text-center">
             ИИ формирует черновик. Итоговую ответственность за план несёт тренер.
-          </p>
+          </Text>
         </section>
       </div>
     </div>
@@ -252,17 +243,17 @@ function BrandLogo({ dark = false }: { dark?: boolean }) {
   return (
     <div className="flex items-center gap-2.5">
       <span
-        className={`grid h-9 w-9 place-items-center rounded-xl shadow-sm ${
-          dark ? 'bg-gradient-to-br from-emerald-500 to-teal-600 text-white' : 'bg-white/15 text-white'
+        className={`grid h-9 w-9 place-items-center rounded-lg shadow-xs ${
+          dark ? 'bg-primary text-primary-foreground' : 'bg-white/15 text-white'
         }`}
       >
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
           <path d="M6.5 7v10M3.5 9.5v5M17.5 7v10M20.5 9.5v5M6.5 12h11" />
         </svg>
       </span>
-      <span className={`font-display text-lg font-extrabold ${dark ? 'text-slate-900' : 'text-white'}`}>
+      <Text as="span" variant="display-sm" className={`text-lg ${dark ? '' : 'text-white'}`}>
         Fitness AI
-      </span>
+      </Text>
     </div>
   )
 }

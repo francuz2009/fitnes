@@ -1,16 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import {
-  deleteClient,
-  getAllClients,
-  getCurrentUser,
-  getTrainers,
-  logout,
-  reassignClient,
-} from '../api'
-import { AppShell, EmptyState, Spinner } from '../components/AppShell'
+import { deleteClient, getAllClients, getCurrentUser, getTrainers, logout, reassignClient } from '../api'
+import { AppShell } from '../components/AppShell'
 import { ToastStack } from '../components/Toast'
 import { useToast } from '../components/useToast'
+import { Button, Card, EmptyState, Input, Modal, Select, Spinner, Text } from '../components/ui'
 import { IconSearch, IconTrash, IconUsers } from '../components/icons'
 
 interface Trainer {
@@ -34,6 +28,8 @@ export default function AdminDashboard() {
   const [trainers, setTrainers] = useState<Trainer[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [search, setSearch] = useState('')
+  const [pendingDelete, setPendingDelete] = useState<ClientRow | null>(null)
+  const [isDeleting, setIsDeleting] = useState(false)
 
   const handleLogout = () => {
     logout()
@@ -88,114 +84,160 @@ export default function AdminDashboard() {
     }
   }
 
-  const remove = async (client: ClientRow) => {
-    if (!window.confirm(`Удалить клиента ${client.full_name}? Действие необратимо.`)) return
+  const confirmDelete = async () => {
+    if (!pendingDelete) return
+    setIsDeleting(true)
     try {
-      await deleteClient(client.id)
-      setClients((prev) => prev.filter((item) => item.id !== client.id))
+      await deleteClient(pendingDelete.id)
+      setClients((prev) => prev.filter((item) => item.id !== pendingDelete.id))
       toast.success('Клиент удалён')
+      setPendingDelete(null)
     } catch {
       toast.error('Не удалось удалить клиента')
+    } finally {
+      setIsDeleting(false)
     }
   }
 
   if (!user) return null
 
   return (
-    <AppShell
-      title="Администрирование"
-      subtitle="Назначение тренеров, управление клиентами и каталогом."
-      role="admin"
-      userName={user.full_name}
-      onLogout={handleLogout}
-    >
-      <ToastStack messages={toasts} onDismiss={toast.dismiss} />
+    <>
+      <AppShell
+        title="Администрирование"
+        subtitle="Назначение тренеров, управление клиентами и каталогом."
+        role="admin"
+        userName={user.full_name}
+        onLogout={handleLogout}
+      >
+        <ToastStack messages={toasts} onDismiss={toast.dismiss} />
 
-      <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center">
-        <div className="card inline-flex w-fit items-center gap-3 px-4 py-3">
-          <span className="grid h-10 w-10 place-items-center rounded-xl bg-emerald-50 text-emerald-600">
-            <IconUsers size={18} />
-          </span>
-          <div>
-            <p className="stat-label">Клиентов</p>
-            <p className="stat-value">{clients.length}</p>
+        <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center">
+          <Stat icon={<IconUsers size={18} />} label="Клиентов" value={clients.length} />
+          <Stat icon={<IconUsers size={18} />} label="Тренеров" value={trainers.length} />
+          <div className="sm:ml-auto sm:w-72">
+            <Input
+              aria-label="Поиск клиента"
+              placeholder="Поиск клиента…"
+              icon={<IconSearch size={16} />}
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+            />
           </div>
         </div>
-        <div className="card inline-flex w-fit items-center gap-3 px-4 py-3">
-          <span className="grid h-10 w-10 place-items-center rounded-xl bg-sky-50 text-sky-600">
-            <IconUsers size={18} />
-          </span>
-          <div>
-            <p className="stat-label">Тренеров</p>
-            <p className="stat-value">{trainers.length}</p>
-          </div>
-        </div>
-        <div className="relative sm:ml-auto sm:w-72">
-          <IconSearch size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-          <input
-            className="input pl-9"
-            placeholder="Поиск клиента…"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-          />
-        </div>
-      </div>
 
-      {isLoading ? (
-        <Spinner label="Загружаем клиентов…" />
-      ) : filtered.length === 0 ? (
-        <EmptyState title="Клиенты не найдены" />
-      ) : (
-        <div className="card overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[720px] text-left text-sm">
-              <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
-                <tr>
-                  <th className="px-5 py-3 font-semibold">Клиент</th>
-                  <th className="px-5 py-3 font-semibold">Email</th>
-                  <th className="px-5 py-3 font-semibold">Тренер</th>
-                  <th className="px-5 py-3 text-right font-semibold">Действия</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {filtered.map((client) => (
-                  <tr key={client.id} className="transition hover:bg-slate-50/70">
-                    <td className="px-5 py-3 font-semibold text-slate-800">{client.full_name}</td>
-                    <td className="px-5 py-3 text-slate-500">{client.email}</td>
-                    <td className="px-5 py-3">
-                      <div className="flex flex-col gap-1">
-                        <select
-                          className="input py-1.5 text-xs"
-                          value={client.trainer_id ?? ''}
-                          onChange={(event) => reassign(client.id, Number(event.target.value))}
-                        >
-                          <option value="">Без тренера</option>
-                          {trainers.map((trainer) => (
-                            <option key={trainer.id} value={trainer.id}>
-                              {trainer.full_name}
-                            </option>
-                          ))}
-                        </select>
-                        <span className="text-[11px] text-slate-400">{trainerName(client.trainer_id)}</span>
-                      </div>
-                    </td>
-                    <td className="px-5 py-3 text-right">
-                      <button
-                        type="button"
-                        onClick={() => remove(client)}
-                        className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-rose-600 transition hover:bg-rose-50"
-                      >
-                        <IconTrash size={14} />
-                        Удалить
-                      </button>
-                    </td>
+        {isLoading ? (
+          <Spinner label="Загружаем клиентов…" />
+        ) : filtered.length === 0 ? (
+          <EmptyState title="Клиенты не найдены" />
+        ) : (
+          <Card className="overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[720px] text-left text-sm">
+                <thead className="bg-muted/60">
+                  <tr>
+                    <th className="px-5 py-3">
+                      <Text variant="caption" className="uppercase tracking-wide">Клиент</Text>
+                    </th>
+                    <th className="px-5 py-3">
+                      <Text variant="caption" className="uppercase tracking-wide">Email</Text>
+                    </th>
+                    <th className="px-5 py-3">
+                      <Text variant="caption" className="uppercase tracking-wide">Тренер</Text>
+                    </th>
+                    <th className="px-5 py-3 text-right">
+                      <Text variant="caption" className="uppercase tracking-wide">Действия</Text>
+                    </th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-    </AppShell>
+                </thead>
+                <tbody className="divide-y divide-border/60">
+                  {filtered.map((client) => (
+                    <tr key={client.id} className="transition hover:bg-muted/40">
+                      <td className="px-5 py-3">
+                        <Text variant="body" className="font-semibold">
+                          {client.full_name}
+                        </Text>
+                      </td>
+                      <td className="px-5 py-3">
+                        <Text variant="body-sm">{client.email}</Text>
+                      </td>
+                      <td className="px-5 py-3">
+                        <div className="flex flex-col gap-1">
+                          <Select
+                            aria-label={`Тренер клиента ${client.full_name}`}
+                            value={client.trainer_id ?? ''}
+                            onChange={(event) => reassign(client.id, Number(event.target.value))}
+                            className="text-xs"
+                          >
+                            <option value="">Без тренера</option>
+                            {trainers.map((trainer) => (
+                              <option key={trainer.id} value={trainer.id}>
+                                {trainer.full_name}
+                              </option>
+                            ))}
+                          </Select>
+                          <Text variant="caption">{trainerName(client.trainer_id)}</Text>
+                        </div>
+                      </td>
+                      <td className="px-5 py-3 text-right">
+                        <Button
+                          variant="danger-ghost"
+                          size="sm"
+                          leadingIcon={<IconTrash size={14} />}
+                          onClick={() => setPendingDelete(client)}
+                        >
+                          Удалить
+                        </Button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+        )}
+      </AppShell>
+
+      <Modal
+        open={pendingDelete !== null}
+        title="Удалить клиента?"
+        description={
+          pendingDelete
+            ? `${pendingDelete.full_name} — действие необратимо, планы и история будут недоступны.`
+            : undefined
+        }
+        onClose={() => setPendingDelete(null)}
+        footer={
+          <>
+            <Button variant="outline" onClick={() => setPendingDelete(null)}>
+              Отмена
+            </Button>
+            <Button variant="danger" onClick={confirmDelete} loading={isDeleting}>
+              Удалить клиента
+            </Button>
+          </>
+        }
+      >
+        <Text variant="body-sm">
+          Альтернатива удалению — переназначить клиента другому тренеру.
+        </Text>
+      </Modal>
+    </>
+  )
+}
+
+function Stat({ icon, label, value }: { icon: React.ReactNode; label: string; value: number }) {
+  return (
+    <Card className="inline-flex w-fit items-center gap-3 px-4 py-3">
+      <span className="grid h-10 w-10 place-items-center rounded-lg bg-primary-soft text-primary">{icon}</span>
+      <div>
+        <Text variant="caption" className="uppercase tracking-wide">
+          {label}
+        </Text>
+        <Text as="p" variant="display-sm" className="tabular-nums">
+          {value}
+        </Text>
+      </div>
+    </Card>
   )
 }

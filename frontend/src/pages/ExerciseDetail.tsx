@@ -9,16 +9,23 @@ import {
   updateExerciseCard,
 } from '../api'
 import type { Exercise } from '../api'
-import { AppShell, EmptyState, Spinner } from '../components/AppShell'
-import { InlineAlert, ToastStack } from '../components/Toast'
+import { AppShell } from '../components/AppShell'
+import { ToastStack } from '../components/Toast'
 import { useToast } from '../components/useToast'
-import { IconArrowLeft, IconCheck, IconEdit, IconInfo } from '../components/icons'
 import {
-  equipmentLabel,
-  levelLabel,
-  muscleLabel,
-  patternLabel,
-} from '../lib/content'
+  Alert,
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  Input,
+  Select,
+  Spinner,
+  Text,
+  Textarea,
+} from '../components/ui'
+import { IconArrowLeft, IconEdit, IconInfo } from '../components/icons'
+import { equipmentLabel, levelLabel, muscleLabel, patternLabel } from '../lib/content'
 
 type Mode = 'view' | 'create' | 'edit'
 
@@ -96,8 +103,6 @@ export default function ExerciseDetail() {
     }
     if (!numericId) return
     let cancelled = false
-    // Старт загрузки откладываем: синхронный setState в эффекте даёт
-    // лишний каскадный рендер (правило React 19).
     const task = window.setTimeout(() => {
       if (cancelled) return
       setError(null)
@@ -140,9 +145,7 @@ export default function ExerciseDetail() {
       if (cancelled) return
       getExercises({ q: group, limit: 8 })
         .then((list) => {
-          if (!cancelled) {
-            setRelated(list.filter((item) => item.id !== exercise.id).slice(0, 6))
-          }
+          if (!cancelled) setRelated(list.filter((item) => item.id !== exercise.id).slice(0, 6))
         })
         .catch(() => undefined)
     }, 0)
@@ -213,29 +216,35 @@ export default function ExerciseDetail() {
     <>
       <AppShell
         title={title}
-        subtitle={isNew ? 'Добавление в каталог тренера' : mode === 'edit' ? 'Редактирование карточки' : 'Карточка упражнения'}
+        subtitle={
+          isNew
+            ? 'Добавление в каталог тренера'
+            : mode === 'edit'
+              ? 'Редактирование карточки'
+              : 'Карточка упражнения'
+        }
         role="trainer"
         userName={user.full_name}
         onLogout={handleLogout}
         actions={
-          <button
-            type="button"
+          <Button
+            variant="outline"
+            size="sm"
+            leadingIcon={<IconArrowLeft size={14} />}
             onClick={() => navigate('/dashboard/trainer')}
-            className="btn-secondary btn-sm"
           >
-            <IconArrowLeft size={14} />
             К библиотеке
-          </button>
+          </Button>
         }
       >
         <ToastStack messages={toasts} onDismiss={toast.dismiss} />
 
         {error ? (
           <div className="space-y-3">
-            <InlineAlert tone="error">{error}</InlineAlert>
-            <button type="button" className="btn-secondary" onClick={() => navigate('/dashboard/trainer')}>
+            <Alert tone="error">{error}</Alert>
+            <Button variant="outline" onClick={() => navigate('/dashboard/trainer')}>
               К библиотеке
-            </button>
+            </Button>
           </div>
         ) : isLoading ? (
           <Spinner label="Загружаем упражнение…" />
@@ -244,246 +253,232 @@ export default function ExerciseDetail() {
         ) : mode === 'view' && exercise ? (
           <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
             <div className="space-y-4">
-              <div className="card p-5">
+              <Card className="p-5">
                 <div className="flex items-start justify-between gap-4">
                   <div>
-                    <h2 className="font-display text-xl font-extrabold text-slate-900">{exercise.name}</h2>
-                    <p className="mt-1 text-sm text-slate-500">{patternLabel(exercise.movement_pattern)}</p>
+                    <Text as="h2" variant="display-sm">
+                      {exercise.name}
+                    </Text>
+                    <Text variant="body-sm" className="mt-1">
+                      {patternLabel(exercise.movement_pattern)}
+                    </Text>
                   </div>
-                  <button type="button" className="btn-secondary btn-sm" onClick={() => setMode('edit')}>
-                    <IconEdit size={14} />
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    leadingIcon={<IconEdit size={14} />}
+                    onClick={() => setMode('edit')}
+                  >
                     Редактировать
-                  </button>
+                  </Button>
                 </div>
 
                 <div className="mt-4 flex flex-wrap gap-1.5">
-                  <span className="chip">{levelLabel(exercise.difficulty_level)}</span>
+                  <Badge tone="outline">{levelLabel(exercise.difficulty_level)}</Badge>
                   {exercise.primary_muscles.map((muscle) => (
-                    <span key={muscle} className="chip border-emerald-200 bg-emerald-50 text-emerald-700">
+                    <Badge key={muscle} tone="primary">
                       {muscleLabel(muscle)}
-                    </span>
+                    </Badge>
                   ))}
                   {exercise.equipment.map((item) => (
-                    <span key={item} className="chip">
+                    <Badge key={item} tone="neutral">
                       {equipmentLabel(item) || item}
-                    </span>
+                    </Badge>
                   ))}
                 </div>
 
                 {exercise.description ? (
-                  <p className="mt-4 whitespace-pre-line text-sm leading-relaxed text-slate-600">
+                  <Text variant="body" className="mt-4 whitespace-pre-line leading-relaxed">
                     {exercise.description}
-                  </p>
+                  </Text>
                 ) : (
-                  <p className="mt-4 text-sm text-slate-400">Описание не заполнено.</p>
+                  <Text variant="body-sm" className="mt-4">
+                    Описание не заполнено.
+                  </Text>
                 )}
-              </div>
+              </Card>
 
-              <div className="card p-5">
-                <h3 className="font-display text-base font-bold text-slate-900">Мышцы</h3>
+              <Card className="p-5">
+                <Text as="h3" variant="heading">
+                  Мышцы
+                </Text>
                 <div className="mt-3 grid gap-4 sm:grid-cols-2">
                   <div>
-                    <p className="label">Основные</p>
-                    <ul className="space-y-1 text-sm text-slate-700">
-                      {exercise.primary_muscles.length === 0 ? <li className="text-slate-400">—</li> : null}
+                    <Text variant="caption" className="mb-1 block uppercase tracking-wide">
+                      Основные
+                    </Text>
+                    <ul className="space-y-1">
+                      {exercise.primary_muscles.length === 0 ? (
+                        <li>
+                          <Text variant="body-sm">—</Text>
+                        </li>
+                      ) : null}
                       {exercise.primary_muscles.map((muscle) => (
                         <li key={muscle} className="flex items-center gap-2">
-                          <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                          {muscleLabel(muscle)}
+                          <span className="h-1.5 w-1.5 rounded-full bg-primary" />
+                          <Text variant="body">{muscleLabel(muscle)}</Text>
                         </li>
                       ))}
                     </ul>
                   </div>
                   <div>
-                    <p className="label">Дополнительно</p>
-                    <ul className="space-y-1 text-sm text-slate-700">
-                      {exercise.contraindications.length > 0 ? null : (
-                        <li className="text-slate-400">—</li>
-                      )}
+                    <Text variant="caption" className="mb-1 block uppercase tracking-wide">
+                      Противопоказания
+                    </Text>
+                    <ul className="space-y-1">
+                      {exercise.contraindications.length === 0 ? (
+                        <li>
+                          <Text variant="body-sm">—</Text>
+                        </li>
+                      ) : null}
                       {exercise.contraindications.map((contra) => (
-                        <li key={contra} className="flex items-center gap-2 text-rose-600">
-                          <span className="h-1.5 w-1.5 rounded-full bg-rose-400" />
-                          {contra}
+                        <li key={contra} className="flex items-center gap-2">
+                          <span className="h-1.5 w-1.5 rounded-full bg-danger" />
+                          <Text variant="body" className="text-danger">
+                            {contra}
+                          </Text>
                         </li>
                       ))}
                     </ul>
                   </div>
                 </div>
-              </div>
+              </Card>
             </div>
 
             <aside className="space-y-4">
-              <div className="card p-4">
-                <p className="label">Параметры</p>
-                <dl className="space-y-2 text-sm">
+              <Card className="p-4">
+                <Text variant="caption" className="mb-2 block uppercase tracking-wide">
+                  Параметры
+                </Text>
+                <dl className="space-y-2">
                   <Row label="ID" value={`#${exercise.id}`} />
                   <Row label="Паттерн" value={patternLabel(exercise.movement_pattern)} />
                   <Row label="Уровень" value={levelLabel(exercise.difficulty_level)} />
                   <Row label="Канон" value={exercise.is_canonical ? 'Да' : 'Вариант'} />
                 </dl>
-              </div>
+              </Card>
 
               {related.length > 0 ? (
-                <div className="card p-4">
-                  <p className="mb-2 label">Похожие упражнения</p>
+                <Card className="p-4">
+                  <Text variant="caption" className="mb-2 block uppercase tracking-wide">
+                    Похожие упражнения
+                  </Text>
                   <ul className="space-y-1.5">
                     {related.map((item) => (
                       <li key={item.id}>
                         <button
                           type="button"
                           onClick={() => navigate(`/dashboard/trainer/exercises/${item.id}`)}
-                          className="w-full rounded-lg px-2 py-1.5 text-left text-sm font-medium text-slate-700 transition hover:bg-slate-100"
+                          className="w-full rounded-md px-2 py-1.5 text-left transition hover:bg-muted"
                         >
-                          {item.name}
+                          <Text variant="body" className="font-medium">
+                            {item.name}
+                          </Text>
                         </button>
                       </li>
                     ))}
                   </ul>
-                </div>
+                </Card>
               ) : null}
 
-              <div className="card-muted p-4 text-xs text-slate-500">
-                <p className="mb-1 flex items-center gap-1.5 font-semibold text-slate-700">
+              <Card variant="muted" className="p-4">
+                <Text variant="caption" className="mb-1 flex items-center gap-1.5 font-semibold text-foreground">
                   <IconInfo size={14} />
                   О карточке
-                </p>
-                Каталог используется агентом при генерации планов. Изменения помечаются источником
-                «trainer_manual».
-              </div>
+                </Text>
+                <Text variant="caption">
+                  Каталог используется агентом при генерации планов. Изменения помечаются источником
+                  «trainer_manual».
+                </Text>
+              </Card>
             </aside>
           </div>
         ) : (
-          <div className="card max-w-3xl p-5">
+          <Card className="max-w-3xl p-5">
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="sm:col-span-2">
-                <label className="label" htmlFor="name">
-                  Название
-                </label>
-                <input
-                  id="name"
-                  className="input"
+                <Input
+                  label="Название"
                   value={form.name}
                   onChange={(event) => setForm({ ...form, name: event.target.value })}
                   placeholder="Например: Жим штанги лёжа"
                 />
               </div>
               <div className="sm:col-span-2">
-                <label className="label" htmlFor="description">
-                  Описание и техника
-                </label>
-                <textarea
-                  id="description"
+                <Textarea
+                  label="Описание и техника"
                   rows={4}
-                  className="input resize-none"
                   value={form.description}
                   onChange={(event) => setForm({ ...form, description: event.target.value })}
                 />
               </div>
-              <div>
-                <label className="label" htmlFor="primary">
-                  Основные мышцы (через запятую)
-                </label>
-                <input
-                  id="primary"
-                  className="input"
-                  value={form.primary_muscles}
-                  onChange={(event) => setForm({ ...form, primary_muscles: event.target.value })}
-                  placeholder="chest, triceps"
-                />
-              </div>
-              <div>
-                <label className="label" htmlFor="secondary">
-                  Дополнительные мышцы
-                </label>
-                <input
-                  id="secondary"
-                  className="input"
-                  value={form.secondary_muscles}
-                  onChange={(event) => setForm({ ...form, secondary_muscles: event.target.value })}
-                  placeholder="shoulders"
-                />
-              </div>
-              <div>
-                <label className="label" htmlFor="equipment">
-                  Инвентарь
-                </label>
-                <input
-                  id="equipment"
-                  className="input"
-                  value={form.equipment}
-                  onChange={(event) => setForm({ ...form, equipment: event.target.value })}
-                  placeholder="barbell, bench"
-                />
-              </div>
-              <div>
-                <label className="label" htmlFor="pattern">
-                  Паттерн движения
-                </label>
-                <select
-                  id="pattern"
-                  className="input"
-                  value={form.movement_pattern}
-                  onChange={(event) => setForm({ ...form, movement_pattern: event.target.value })}
-                >
-                  <option value="">— не указан —</option>
-                  {PATTERNS.map((pattern) => (
-                    <option key={pattern} value={pattern}>
-                      {patternLabel(pattern)}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="label" htmlFor="level">
-                  Уровень
-                </label>
-                <select
-                  id="level"
-                  className="input"
-                  value={form.difficulty_level}
-                  onChange={(event) => setForm({ ...form, difficulty_level: event.target.value })}
-                >
-                  {LEVELS.map((level) => (
-                    <option key={level} value={level}>
-                      {levelLabel(level)}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="label" htmlFor="contra">
-                  Противопоказания
-                </label>
-                <input
-                  id="contra"
-                  className="input"
-                  value={form.contraindications}
-                  onChange={(event) => setForm({ ...form, contraindications: event.target.value })}
-                  placeholder="shoulder_impingement"
-                />
-              </div>
+              <Input
+                label="Основные мышцы (через запятую)"
+                value={form.primary_muscles}
+                onChange={(event) => setForm({ ...form, primary_muscles: event.target.value })}
+                placeholder="chest, triceps"
+              />
+              <Input
+                label="Дополнительные мышцы"
+                value={form.secondary_muscles}
+                onChange={(event) => setForm({ ...form, secondary_muscles: event.target.value })}
+                placeholder="shoulders"
+              />
+              <Input
+                label="Инвентарь"
+                value={form.equipment}
+                onChange={(event) => setForm({ ...form, equipment: event.target.value })}
+                placeholder="barbell, bench"
+              />
+              <Select
+                label="Паттерн движения"
+                value={form.movement_pattern}
+                onChange={(event) => setForm({ ...form, movement_pattern: event.target.value })}
+              >
+                <option value="">— не указан —</option>
+                {PATTERNS.map((pattern) => (
+                  <option key={pattern} value={pattern}>
+                    {patternLabel(pattern)}
+                  </option>
+                ))}
+              </Select>
+              <Select
+                label="Уровень"
+                value={form.difficulty_level}
+                onChange={(event) => setForm({ ...form, difficulty_level: event.target.value })}
+              >
+                {LEVELS.map((level) => (
+                  <option key={level} value={level}>
+                    {levelLabel(level)}
+                  </option>
+                ))}
+              </Select>
+              <Input
+                label="Противопоказания"
+                value={form.contraindications}
+                onChange={(event) => setForm({ ...form, contraindications: event.target.value })}
+                placeholder="shoulder_impingement"
+              />
             </div>
 
             {formError ? (
               <div className="mt-4">
-                <InlineAlert tone="error">{formError}</InlineAlert>
+                <Alert tone="error">{formError}</Alert>
               </div>
             ) : null}
 
             <div className="mt-5 flex justify-end gap-2">
-              <button
-                type="button"
-                className="btn-secondary"
+              <Button
+                variant="outline"
                 onClick={() => (isNew ? navigate('/dashboard/trainer') : setMode('view'))}
               >
                 Отмена
-              </button>
-              <button type="button" className="btn-primary" onClick={save} disabled={isSaving}>
-                <IconCheck size={15} />
-                {isSaving ? 'Сохраняем…' : isNew ? 'Добавить упражнение' : 'Сохранить'}
-              </button>
+              </Button>
+              <Button onClick={save} loading={isSaving}>
+                {isNew ? 'Добавить упражнение' : 'Сохранить'}
+              </Button>
             </div>
-          </div>
+          </Card>
         )}
       </AppShell>
     </>
@@ -493,8 +488,12 @@ export default function ExerciseDetail() {
 function Row({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex items-center justify-between gap-2">
-      <dt className="text-slate-500">{label}</dt>
-      <dd className="font-semibold text-slate-800">{value}</dd>
+      <Text as="dt" variant="body-sm">
+        {label}
+      </Text>
+      <Text as="dd" variant="body" className="font-semibold">
+        {value}
+      </Text>
     </div>
   )
 }
