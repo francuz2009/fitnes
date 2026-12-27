@@ -145,7 +145,12 @@ def log_client_workout(
     if current_user.role != "client":
         raise HTTPException(status_code=403, detail="Только клиент может логировать тренировку")
 
-    plan = db.query(WeeklyPlan).filter(WeeklyPlan.id == payload.plan_id).first()
+    plan = (
+        db.query(WeeklyPlan)
+        .filter(WeeklyPlan.id == payload.plan_id)
+        .with_for_update()
+        .first()
+    )
     if not plan:
         raise HTTPException(status_code=404, detail="План не найден")
     if plan.client_id != current_user.id:
@@ -157,6 +162,18 @@ def log_client_workout(
     if payload.day_index >= len(days):
         raise HTTPException(status_code=400, detail="day_index вне диапазона")
     day = days[payload.day_index]
+
+    completed = (plan.plan_data or {}).get("completed_days") or {}
+    previous = completed.get(str(payload.day_index))
+    if previous:
+        return {
+            "session_id": previous["session_id"],
+            "saved": previous["exercise_count"],
+            "plan_id": plan.id,
+            "day_index": payload.day_index,
+            "message": "Тренировка уже записана",
+            "completed_days": completed,
+        }
 
     day_variant_ids = {ex["exercise_variant_id"] for ex in day.get("exercises", [])}
     invalid = [

@@ -31,8 +31,9 @@ export default function AdminDashboard() {
   const [pendingDelete, setPendingDelete] = useState<ClientRow | null>(null)
   const [isDeleting, setIsDeleting] = useState(false)
 
-  const handleLogout = () => {
-    logout()
+  const handleLogout = async () => {
+    // Сервер отзывает refresh-сессию; переход — после ответа.
+    await logout()
     navigate('/', { replace: true })
   }
 
@@ -133,7 +134,7 @@ export default function AdminDashboard() {
         ) : (
           <Card className="overflow-hidden">
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[720px] text-left text-sm">
+              <table className="responsive-table w-full text-left text-sm md:min-w-[720px]">
                 <thead className="bg-muted/60">
                   <tr>
                     <th className="px-5 py-3">
@@ -153,15 +154,15 @@ export default function AdminDashboard() {
                 <tbody className="divide-y divide-border/60">
                   {filtered.map((client) => (
                     <tr key={client.id} className="transition hover:bg-muted/40">
-                      <td className="px-5 py-3">
+                      <td data-label="Клиент" className="px-5 py-3">
                         <Text variant="body" className="font-semibold">
                           {client.full_name}
                         </Text>
                       </td>
-                      <td className="px-5 py-3">
+                      <td data-label="Email" className="break-all px-5 py-3">
                         <Text variant="body-sm">{client.email}</Text>
                       </td>
-                      <td className="px-5 py-3">
+                      <td data-label="Тренер" className="px-5 py-3">
                         <div className="flex flex-col gap-1">
                           <Select
                             aria-label={`Тренер клиента ${client.full_name}`}

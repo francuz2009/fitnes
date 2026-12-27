@@ -37,6 +37,7 @@ import {
   IconEdit,
   IconHistory,
   IconSearch,
+  IconSend,
   IconShield,
   IconSparkles,
   IconTrash,
@@ -57,6 +58,9 @@ import {
 import { levelLabel, muscleLabel } from '../lib/content'
 import { usePlan } from '../lib/usePlan'
 import { RegenerateDayModal } from '../components/RegenerateDayModal'
+import { SharePlanModal } from '../components/SharePlanModal'
+import { PlanReviews } from '../components/PlanReviews'
+import { SavePlanTemplate } from '../components/SavePlanTemplate'
 
 export default function PlanEditor() {
   const { planId } = useParams<{ planId: string }>()
@@ -73,6 +77,7 @@ export default function PlanEditor() {
   const [sidebarTab, setSidebarTab] = useState<'history' | 'comments'>('history')
   const [regenerateDayIndex, setRegenerateDayIndex] = useState<number | null>(null)
   const [isRegenerating, setIsRegenerating] = useState(false)
+  const [showShare, setShowShare] = useState(false)
 
   const plan = bundle?.plan ?? null
   const versions = bundle?.versions ?? []
@@ -106,8 +111,9 @@ export default function PlanEditor() {
   const volume = planVolume(plan)
   const status = plan ? statusMeta(plan.status) : null
 
-  const handleLogout = () => {
-    logout()
+  const handleLogout = async () => {
+    // Сервер отзывает refresh-сессию; переход — после ответа.
+    await logout()
     navigate('/', { replace: true })
   }
 
@@ -187,6 +193,7 @@ export default function PlanEditor() {
       if (typeof pct === 'number') toast.info(`Правок тренера: ${pct.toFixed(1)}%`)
       setShowApprove(false)
       await reload()
+      setShowShare(true)
     } catch {
       toast.error('Не удалось утвердить план')
     } finally {
@@ -314,13 +321,43 @@ export default function PlanEditor() {
                   Утвердить план
                 </Button>
               ) : (
-                <Alert tone="info" title="План утверждён">
-                  Клиент видит эту версию. Для изменений создайте новый план.
-                </Alert>
+                <div className="space-y-3">
+                  <Alert tone="info" title="План утверждён">
+                    Клиент видит эту версию. Для изменений создайте новый план.
+                  </Alert>
+                  <Button
+                    block
+                    variant="outline"
+                    size="lg"
+                    leadingIcon={<IconSend size={16} />}
+                    onClick={() => setShowShare(true)}
+                  >
+                    Поделиться списком упражнений
+                  </Button>
+                </div>
               )}
             </div>
 
             <aside className="space-y-4 lg:sticky lg:top-24 lg:self-start">
+              {plan?.plan_data.quality_report && (
+                <Card className="space-y-2 p-4">
+                  <h2 className="font-semibold">Проверки при генерации</h2>
+                  <p className="text-sm text-muted-foreground">
+                    {plan.plan_data.quality_report.training_days} тренировок · {plan.plan_data.quality_report.exercise_count} упражнений
+                  </p>
+                  <ul className="space-y-2 text-sm">
+                    {plan.plan_data.quality_report.checks.map((check) => (
+                      <li key={check.code}>
+                        <span className={check.passed ? 'text-success' : 'text-danger'}>{check.passed ? 'Пройдено' : 'Требует внимания'}</span>
+                        {' · '}{check.detail}
+                      </li>
+                    ))}
+                  </ul>
+                </Card>
+              )}
+              {plan && <PlanReviews planId={plan.id} />}
+              {plan && <SavePlanTemplate key={plan.id} planId={plan.id} canSaveMesocycle={Boolean(plan.mesocycle_id)} />}
+
               <Card className="p-4">
                 <div className="mb-3">
                   <Tabs
@@ -342,7 +379,7 @@ export default function PlanEditor() {
                       {versions.map((version) => (
                         <li key={version.id} className="relative">
                           <span className="absolute -left-[21px] top-1.5 h-2.5 w-2.5 rounded-full border-2 border-surface bg-primary" />
-                          <div className="flex items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
                             <Text variant="body" className="font-semibold">
                               v{version.version_number}
                             </Text>
@@ -427,6 +464,13 @@ export default function PlanEditor() {
         onSubmit={handleRegenerateDay}
       />
 
+      <SharePlanModal
+        open={showShare}
+        plan={plan}
+        onClose={() => setShowShare(false)}
+        onNotify={(message, tone) => (tone === 'success' ? toast.success(message) : toast.error(message))}
+      />
+
       <Modal
         open={showApprove}
         title="Утвердить план?"
@@ -499,14 +543,14 @@ function DayCard({
         type="button"
         onClick={() => setOpen((value) => !value)}
         aria-expanded={open}
-        className="flex w-full items-center gap-3 px-5 py-4 text-left transition hover:bg-muted/40"
+        className="flex w-full min-w-0 items-center gap-3 px-3 py-4 text-left transition hover:bg-muted/40 sm:px-5"
       >
         <span
           className={`grid h-10 w-10 place-items-center rounded-lg bg-gradient-to-br ${accent} text-sm font-bold text-white`}
         >
           {WEEKDAYS[day.day_of_week - 1]}
         </span>
-        <span className="flex-1">
+        <span className="min-w-0 flex-1">
           <Text variant="body" className="block font-bold">
             {WEEKDAYS_FULL[day.day_of_week - 1]} · {day.focus}
           </Text>

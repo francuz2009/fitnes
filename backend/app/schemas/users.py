@@ -55,3 +55,13 @@ class ClientResponse(BaseModel):
     email: str
     fitness_level: str | None = None
     model_config = {"from_attributes": True}
+
+
+class PublicTrainerResponse(BaseModel):
+    """Список тренеров для формы регистрации клиента.
+
+    Без email: публичный эндпоинт не должен раскрывать контакты тренеров.
+    """
+    id: int
+    full_name: str
+    model_config = {"from_attributes": True}

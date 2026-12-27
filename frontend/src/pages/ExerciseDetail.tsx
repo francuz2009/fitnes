@@ -203,8 +203,9 @@ export default function ExerciseDetail() {
     }
   }
 
-  const handleLogout = () => {
-    logout()
+  const handleLogout = async () => {
+    // Сервер отзывает refresh-сессию; переход — после ответа.
+    await logout()
     navigate('/', { replace: true })
   }
 
@@ -254,8 +255,8 @@ export default function ExerciseDetail() {
           <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
             <div className="space-y-4">
               <Card className="p-5">
-                <div className="flex items-start justify-between gap-4">
-                  <div>
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div className="min-w-0">
                     <Text as="h2" variant="display-sm">
                       {exercise.name}
                     </Text>
@@ -487,7 +488,7 @@ export default function ExerciseDetail() {
 
 function Row({ label, value }: { label: string; value: string }) {
   return (
-    <div className="flex items-center justify-between gap-2">
+    <div className="flex flex-wrap items-center justify-between gap-2">
       <Text as="dt" variant="body-sm">
         {label}
       </Text>

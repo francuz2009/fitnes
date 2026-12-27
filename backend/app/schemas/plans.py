@@ -67,11 +67,24 @@ class TrainingDay(BaseModel):
     exercises: list[PlannedExercise]
 
 
+class QualityCheck(BaseModel):
+    code: str
+    passed: bool
+    detail: str
+
+
+class PlanQualityReport(BaseModel):
+    checks: list[QualityCheck]
+    exercise_count: int
+    training_days: int
+
+
 class WeeklyPlanDraft(BaseModel):
     week_number: int
     days: list[TrainingDay]
     agent_notes: str
     warnings: list[str] = []
+    quality_report: PlanQualityReport | None = None
 
 
 # --- Разовые тренировки (Workout Builder) ---

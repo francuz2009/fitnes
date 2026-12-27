@@ -8,7 +8,6 @@ import uuid as _uuid
 
 from sqlalchemy.orm import Session
 
-from app.core.config import settings
 from app.models import Exercise, PlanGenerationLog, User, WeeklyPlan
 from app.schemas.plans import (
     PlannedExercise,
@@ -17,20 +16,18 @@ from app.schemas.plans import (
     TrainingDay,
     WeeklyPlanDraft,
 )
-from app.services.agent.llm_client import PLAN_OPTIONS, structured_chat
-from app.services.agent.prompts import (
-    PROMPT_VERSION,
-    _dedupe_pool_by_groups,
-    build_plan_prompt,
-)
-from app.services.comment_service import get_recent_client_comments_for_prompt
 from app.services.performance_service import get_last_performances_batch
+from app.services.plan_quality import build_quality_report
 from app.services.plan_version_service import snapshot as snapshot_version
 from app.services.retrieval import get_best_exercises_for_client
-from app.services.rule_engine import run_rule_engine
+from app.services.rule_engine import has_limitation_conflict, run_rule_engine
 from app.services.split_templates import resolve_scheme, volume_for
-from app.services.slot_planner import WEEKDAYS_BY_SESSIONS, plan_week
-from app.services.name_normalizer import normalize_exercise_name, short_display_name
+from app.services.slot_planner import (
+    RULES_ENGINE_VERSION,
+    is_level_allowed,
+    plan_week,
+)
+from app.services.name_normalizer import short_display_name
 from app.services.workout_builder_service import (
     _deduplicate,
     _has_duplicates,
@@ -287,13 +284,15 @@ def _retrieve_for_split(client: User, db: Session, days: list, limit: int):
         key="week", label="Неделя", required_groups=tuple(weekly_groups),
         optional_groups=tuple(g for g in optional if g not in weekly_groups),
     )
-    allowed, retrieved_ids = get_best_exercises_for_client(
+    allowed, _ = get_best_exercises_for_client(
         client, db, limit=limit, day_focus=weekly_focus,
     )
-    return allowed, retrieved_ids
+    limitations = client.extracted_limitations or []
+    allowed = [ex for ex in allowed if not has_limitation_conflict(ex, limitations)]
+    return allowed, [ex["id"] for ex in allowed]
 
 
-def _retrieve_program_pool(client: User, db: Session) -> list[dict]:
+def _retrieve_program_pool(client: User, db: Session, weekly_sessions: int = 3) -> list[dict]:
     """
     Пул для целевой программы недели.
 
@@ -306,13 +305,17 @@ def _retrieve_program_pool(client: User, db: Session) -> list[dict]:
     from app.services.slot_catalog import program_for
     from app.services.retrieval import _group_of
 
-    exercises = db.query(Exercise).filter(Exercise.plan_eligible.isnot(False)).all()
-    program = program_for(3)
+    program = program_for(weekly_sessions)
     if program is None:
         return []
+    exercises = db.query(Exercise).filter(Exercise.plan_eligible.isnot(False)).all()
 
     matched: dict[int, dict] = {}
     for exercise in exercises:
+        if has_limitation_conflict(
+            {"contraindications": exercise.contraindications}, client.extracted_limitations or [],
+        ):
+            continue
         source = (exercise.variant_context or {}).get("source")
         payload = {
             "id": exercise.id,
@@ -397,7 +400,9 @@ def _build_program_week(
         for slot in program.slots_for(weekday):
             candidates = [
                 ex for ex in pool
-                if ex["id"] not in used and slot.key in ex.get("slot_keys", [])
+                if ex["id"] not in used
+                and slot.key in ex.get("slot_keys", [])
+                and is_level_allowed(ex, level)
             ]
             if not candidates:
                 warnings.append(
@@ -459,6 +464,7 @@ def _build_weekly_plan(
     split_days: list,
     pool: list[dict],
     weekly_sessions: int,
+    week_index: int = 0,
 ) -> tuple[WeeklyPlanDraft, list[int], list[str], str]:
     """
     Детерминированная раскладка скелета в недельный план (без LLM по раскладке).
@@ -476,16 +482,22 @@ def _build_weekly_plan(
     # до 5–6 рабочих упражнений на день.
     main_slots = min(3, max(2, len(split_days[0].required_groups) if split_days else 3))
     iso_slots = max(2, 5 - main_slots)
-    planned, plan_warnings = plan_week(
+    result = plan_week(
         split_days, pool, client_level=_client_level(client),
         base_count=main_slots, iso_count=iso_slots,
     )
+    if result is None:
+        raise ValueError("SLOT_PLANNER_EMPTY: не удалось разложить скелет по каталогу")
+    planned, plan_warnings = result
+    for entry in planned:
+        covered = {item["group"] for item in entry["items"]}
+        missing = set(entry["required_groups"]) - covered
+        if missing:
+            groups = ", ".join(GROUP_LABELS_RU.get(group, group) for group in sorted(missing))
+            raise ValueError(f"Недостаточно упражнений для дня «{entry['focus']}»: {groups}")
     warnings: list[str] = list(plan_warnings or [])
     days: list[TrainingDay] = []
     used_ids: list[int] = []
-    if planned is None:
-        raise ValueError("SLOT_PLANNER_EMPTY: не удалось разложить скелет по каталогу")
-
     for entry in planned:
         items = []
         for item in entry["items"]:
@@ -500,7 +512,9 @@ def _build_weekly_plan(
                 sets=rule.sets,
                 reps=rule.reps,
                 rest_sec=rule.rest_sec,
-                intensity_note=rule.intensity_note,
+                intensity_note=(
+                    f"RIR {rule.rir + (1 if week_index == 0 else 0)} · отдых {rule.rest_sec} с"
+                ),
                 rationale=rationale,
                 weight_kg=exercise.get("last_weight_kg"),
             ))
@@ -519,14 +533,15 @@ def _build_weekly_plan(
     days.sort(key=lambda d: d.day_of_week)
 
     draft = WeeklyPlanDraft(
-        week_number=1,
+        week_number=week_index + 1,
         days=days,
         agent_notes=(
             f"{scheme.label}: {len(planned)} тренировочных дня по скелету недели "
             f"(остальные — отдых). Группы: "
             f"{', '.join(GROUP_LABELS_RU.get(g, g) for g in scheme.all_groups)}. "
             f"Объём подобран под уровень "
-            f"«{_client_level(client) or 'средний'}»."
+            f"«{_client_level(client) or 'средний'}». "
+            f"{MESOCYCLE_PHASES[min(week_index, len(MESOCYCLE_PHASES) - 1)][2]}"
         ),
         warnings=warnings,
     )
@@ -636,46 +651,27 @@ def generate_plan_task(
         # 2. Обогащение весами (batch)
         _enrich_with_last_weights(allowed, client, db)
 
-        _patch_task(task_id, progress="Генерация плана ИИ-агентом...")
-
-        # 3. Промпт (для аудита) + детерминированная раскладка
-        previous_comments = get_recent_client_comments_for_prompt(client.id, db)
-        prompt = build_plan_prompt(
-            client_profile=_build_client_profile(client),
-            allowed_exercises=allowed,
-            weekly_sessions=weekly_sessions,
-            previous_comments=previous_comments,
-            scheme=scheme,
-            days=split_days,
-        )
-        prompt_hash = _compute_prompt_hash(prompt)
-
+        # 3. Детерминированная раскладка
         _patch_task(task_id, progress="Раскладка упражнений по программе...")
-        program_pool = _retrieve_program_pool(client, db)
-        built = (
-            _build_program_week(
-                client, db, program_pool, week_index=0, weekly_sessions=weekly_sessions,
+        try:
+            draft, _used_ids, plan_warnings, _notes = _build_weekly_plan(
+                client, db, scheme, split_days, allowed, weekly_sessions,
             )
-            if program_pool else None
-        )
-        if built is not None:
-            draft, _used_ids, plan_warnings, _phase = built
-        else:
-            try:
-                draft, _used_ids, plan_warnings, _notes = _build_weekly_plan(
-                    client, db, scheme, split_days, allowed, weekly_sessions,
-                )
-            except ValueError as exc:
-                _patch_task(task_id, status="failed", error=f"PLAN_LAYOUT_FAILED: {exc}", progress=None)
-                logger.exception("plan_task: layout failed task_id=%s", task_id)
-                return
+        except ValueError as exc:
+            _patch_task(task_id, status="failed", error=f"PLAN_LAYOUT_FAILED: {exc}", progress=None)
+            logger.exception("plan_task: layout failed task_id=%s", task_id)
+            return
 
         # 4. Rule Engine
         _patch_task(task_id, progress="Проверка Rule Engine...")
         warnings = list(plan_warnings)
-        warnings.extend(run_rule_engine(draft, client, db, days=split_days))
+        warnings.extend(run_rule_engine(
+            draft, client, db, days=split_days, expected_sessions=weekly_sessions,
+        ))
         warnings.extend(_check_duplicate_rationales(draft))
         draft.warnings = warnings
+        draft.quality_report = build_quality_report(draft, weekly_sessions)
+        prompt_hash = _compute_prompt_hash(draft.model_dump_json())
         logger.info(
             "plan_task: task_id=%s client_id=%s warnings=%d",
             task_id, client_id, len(warnings or []),
@@ -691,7 +687,7 @@ def generate_plan_task(
             week_start_date=start_of_week,
             status="draft_ai",
             plan_data=draft.model_dump(),
-            ai_model_version=settings.main_model,
+            ai_model_version=RULES_ENGINE_VERSION,
             mesocycle_week=1,
             phase="calibration",
             tempo="3-0-1-0",
@@ -702,8 +698,8 @@ def generate_plan_task(
         db.add(PlanGenerationLog(
             plan_id=new_plan.id,
             initiated_by_user_id=initiated_by_user_id,
-            model_version=settings.main_model,
-            prompt_version=PROMPT_VERSION,
+            model_version=RULES_ENGINE_VERSION,
+            prompt_version=RULES_ENGINE_VERSION,
             prompt_hash=prompt_hash,
             retrieved_exercise_ids=list(retrieved_ids),
             warnings=warnings,
@@ -782,6 +778,7 @@ def generate_single_plan_task(
             return
 
         draft = _single_to_weekly(single, focus)
+        draft.quality_report = build_quality_report(draft, 1)
 
         start_of_week = _start_of_week_offset()
 
@@ -791,7 +788,7 @@ def generate_single_plan_task(
             week_start_date=start_of_week,
             status="draft_ai",
             plan_data=draft.model_dump(),
-            ai_model_version=settings.main_model,
+            ai_model_version=metadata["model"],
         )
         db.add(new_plan)
         db.flush()
@@ -799,8 +796,8 @@ def generate_single_plan_task(
         db.add(PlanGenerationLog(
             plan_id=new_plan.id,
             initiated_by_user_id=initiated_by_user_id,
-            model_version=settings.main_model,
-            prompt_version=PROMPT_VERSION,
+            model_version=metadata["model"],
+            prompt_version=metadata["prompt_version"],
             prompt_hash=metadata["prompt_hash"],
             retrieved_exercise_ids=metadata["retrieved_ids"],
             warnings=draft.warnings,
@@ -877,46 +874,28 @@ def generate_month_plan_task(
             _patch_task(task_id, status="failed", error="NO_ALLOWED_EXERCISES", progress=None)
             return
         _enrich_with_last_weights(allowed, client, db)
-        previous_comments = get_recent_client_comments_for_prompt(client.id, db)
-        prompt = build_plan_prompt(
-            client_profile=_build_client_profile(client),
-            allowed_exercises=allowed,
-            weekly_sessions=weekly_sessions,
-            previous_comments=previous_comments,
-            scheme=scheme,
-            days=split_days,
-        )
-        prompt_hash = _compute_prompt_hash(prompt)
-
-        program_pool = _retrieve_program_pool(client, db)
         for week_offset in range(4):
             _patch_task(task_id, progress=f"Месячный план: неделя {week_offset + 1}/4...")
 
-            built = (
-                _build_program_week(
-                    client, db, program_pool,
-                    week_index=week_offset, weekly_sessions=weekly_sessions,
+            try:
+                draft, _used_ids, plan_warnings, _notes = _build_weekly_plan(
+                    client, db, scheme, split_days, allowed, weekly_sessions, week_index=week_offset,
                 )
-                if program_pool else None
-            )
-            if built is not None:
-                draft, _used_ids, plan_warnings, phase = built
-            else:
-                try:
-                    draft, _used_ids, plan_warnings, _notes = _build_weekly_plan(
-                        client, db, scheme, split_days, allowed, weekly_sessions,
-                    )
-                except ValueError as exc:
-                    _patch_task(task_id, status="failed", error=f"PLAN_LAYOUT_FAILED: {exc}", progress=None)
-                    logger.exception("month_plan_task: layout failed task_id=%s", task_id)
-                    return
-                phase = None
+            except ValueError as exc:
+                _patch_task(task_id, status="failed", error=f"PLAN_LAYOUT_FAILED: {exc}", progress=None)
+                logger.exception("month_plan_task: layout failed task_id=%s", task_id)
+                return
+            phase = MESOCYCLE_PHASES[week_offset][0]
 
             # Rule Engine
             warnings = list(plan_warnings)
-            warnings.extend(run_rule_engine(draft, client, db, days=split_days))
+            warnings.extend(run_rule_engine(
+                draft, client, db, days=split_days, expected_sessions=weekly_sessions,
+            ))
             warnings.extend(_check_duplicate_rationales(draft))
             draft.warnings = warnings
+            draft.quality_report = build_quality_report(draft, weekly_sessions)
+            prompt_hash = _compute_prompt_hash(draft.model_dump_json())
 
             # Сохранение (week_start_date + offset*7)
             start_of_week = _start_of_week_offset(week_offset)
@@ -926,7 +905,7 @@ def generate_month_plan_task(
                 week_start_date=start_of_week,
                 status="draft_ai",
                 plan_data=draft.model_dump(),
-                ai_model_version=settings.main_model,
+                ai_model_version=RULES_ENGINE_VERSION,
                 mesocycle_id=mesocycle_id,          # ← ФИКС: было пропущено
                 mesocycle_week=week_offset + 1,
                 phase=phase or "progress",
@@ -938,8 +917,8 @@ def generate_month_plan_task(
             db.add(PlanGenerationLog(
                 plan_id=new_plan.id,
                 initiated_by_user_id=initiated_by_user_id,
-                model_version=settings.main_model,
-                prompt_version=PROMPT_VERSION,
+                model_version=RULES_ENGINE_VERSION,
+                prompt_version=RULES_ENGINE_VERSION,
                 prompt_hash=prompt_hash,
                 retrieved_exercise_ids=list(retrieved_ids),
                 warnings=warnings,

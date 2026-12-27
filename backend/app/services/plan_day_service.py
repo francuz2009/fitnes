@@ -1,25 +1,21 @@
 """
-Перегенерация одного дня тренировки через LLM.
+Перегенерация одного дня тренировки по каталогу.
 
 Только для status in ("draft_ai", "edited"). Approved — запрещено.
-Синхронно: тренер ждёт 15–30 сек, получает обновлённый plan_data.
+Синхронно: подбор выполняется локально.
 """
 import logging
 
 from sqlalchemy.orm import Session
 
-from app.core.config import settings
-from app.models import User, WeeklyPlan
-from app.schemas.plans import TrainingDay
-from app.services.agent.llm_client import PLAN_OPTIONS, structured_chat
-from app.services.agent.prompts import build_day_regenerate_prompt
+from app.models import Exercise, User, WeeklyPlan
+from app.schemas.plans import PlannedExercise, TrainingDay
 from app.services.performance_service import get_last_performances_batch
 from app.services.plan_version_service import snapshot as snapshot_version
 from app.services.retrieval import get_best_exercises_for_client
-from app.services.workout_builder_service import (
-    _sanitize_exercise_name,
-    _sanitize_reps,
-)
+from app.services.rule_engine import has_limitation_conflict
+from app.services.slot_planner import is_level_allowed
+from app.services.split_templates import muscle_groups_from_exercise
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +30,7 @@ def regenerate_day_in_plan(
     db: Session,
 ) -> dict:
     """
-    Перегенерировать один день плана через LLM.
+    Перегенерировать один день плана подбором альтернатив из каталога.
 
     Возвращает обновлённый plan_data.
     """
@@ -60,53 +56,64 @@ def regenerate_day_in_plan(
     if not client:
         raise LookupError("Клиент не найден")
 
-    # Retrieval под фокус дня
-    focus = current_day.get("focus", "full_body")
-    allowed, _ = get_best_exercises_for_client(
-        client, db, focus=focus, limit=60,
+    if feedback and feedback.strip():
+        raise ValueError(
+            "Свободный комментарий требует ручного редактирования дня в режиме без LLM."
+        )
+    original = current_day.get("exercises") or []
+    if not original:
+        raise ValueError("Нельзя перегенерировать день без упражнений")
+    original_ids = {item["exercise_variant_id"] for item in original}
+    rows = db.query(Exercise).filter(Exercise.id.in_(original_ids)).all()
+    catalog = {row.id: row for row in rows}
+    pools: dict[str, list[dict]] = {}
+    selected_ids = set(original_ids)
+    exercises: list[PlannedExercise] = []
+    for item in original:
+        row = catalog.get(item["exercise_variant_id"])
+        if row is None:
+            raise ValueError("Исходное упражнение отсутствует в каталоге")
+        context = row.variant_context or {}
+        groups = muscle_groups_from_exercise(
+            row.primary_muscles, context.get("secondary_muscles"),
+        ) or context.get("muscle_groups") or []
+        if not groups:
+            raise ValueError(f"Не определена группа для упражнения «{row.name}»")
+        group = groups[0]
+        if group not in pools:
+            pools[group], _ = get_best_exercises_for_client(client, db, focus=group, limit=60)
+        candidates = [
+            ex for ex in pools[group]
+            if ex["id"] not in selected_ids
+            and group in (ex.get("muscle_groups") or [])
+            and is_level_allowed(ex, client.fitness_level)
+            and not has_limitation_conflict(ex, client.extracted_limitations or [])
+        ]
+        if not candidates:
+            raise ValueError(f"Нет альтернативы для группы «{group}»")
+        best = min(enumerate(candidates), key=lambda pair: (
+            0 if pair[1].get("movement_pattern") == row.movement_pattern else 1,
+            pair[0],
+        ))[1]
+        selected_ids.add(best["id"])
+        previous = PlannedExercise.model_validate(item)
+        exercises.append(previous.model_copy(update={
+            "exercise_variant_id": best["id"],
+            "exercise_name": best["name"],
+            "weight_kg": None,
+            "rationale": "Альтернатива из каталога для той же мышечной группы.",
+        }))
+
+    performances = get_last_performances_batch(
+        client.id, [ex.exercise_variant_id for ex in exercises], db,
     )
-    if not allowed:
-        raise ValueError(f"Нет упражнений для фокуса '{focus}'")
-
-    # Обогатить last_weight (batch)
-    ids = [ex["id"] for ex in allowed]
-    perf = get_last_performances_batch(client.id, ids, db)
-    for ex in allowed:
-        p = perf.get(ex["id"])
-        if p and p.get("weight_kg"):
-            ex["last_weight_kg"] = p["weight_kg"]
-            ex["last_reps"] = p.get("reps_done")
-
-    client_profile = {
-        "fitness_level": client.fitness_level,
-        "extracted_limitations": client.extracted_limitations or [],
-        "additional_sport": client.additional_sport,
-    }
-
-    prompt = build_day_regenerate_prompt(
-        client_profile=client_profile,
-        current_day=current_day,
-        allowed_exercises=allowed,
-        feedback=feedback,
+    for ex in exercises:
+        ex.weight_kg = (performances.get(ex.exercise_variant_id) or {}).get("weight_kg")
+    new_day = TrainingDay(
+        day_of_week=current_day.get("day_of_week", day_index + 1),
+        focus=current_day.get("focus", "full_body"),
+        exercises=exercises,
     )
-
-    new_day: TrainingDay = structured_chat(
-        prompt=prompt,
-        model_cls=TrainingDay,
-        model=settings.main_model,
-        options=PLAN_OPTIONS,
-        max_attempts=2,
-    )
-
-    # Сохраняем day_of_week от исходного дня
-    new_day.day_of_week = current_day.get("day_of_week", day_index + 1)
-
-    # Санитизация reps и имён
-    for ex in new_day.exercises:
-        ex.exercise_name = _sanitize_exercise_name(ex.exercise_name)
-        cleaned = _sanitize_reps(ex.reps)
-        if cleaned:
-            ex.reps = cleaned
 
     # Пересобираем plan_data (SQLAlchemy не отслеживает in-place мутацию JSONB)
     plan_data = dict(plan.plan_data or {})

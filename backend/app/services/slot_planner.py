@@ -32,6 +32,8 @@ _MAIN_PATTERN_BY_GROUP: dict[str, tuple[str, ...]] = {
     "forearms": ("curl", "isolation", "carry"),
 }
 
+_ISOLATION_PATTERNS = {"fly", "curl", "extension", "leg_raise", "calf_raise", "crunch", "plank", "rotation", "isolation"}
+
 # Паттерны, которые в одном дне не повторяются (иначе это дубль нагрузки).
 _CATEGORY_BY_PATTERN: dict[str, str] = {
     "squat": "squat", "leg_raise": "isolation", "calf_raise": "calf",
@@ -44,6 +46,7 @@ _CATEGORY_BY_PATTERN: dict[str, str] = {
 }
 
 _LEVEL_RANK = {"beginner": 0, "intermediate": 1, "advanced": 2}
+RULES_ENGINE_VERSION = "rules-v1"
 
 
 def _category(pattern: str | None) -> str:
@@ -54,7 +57,10 @@ def _rank(level: str | None) -> int:
     return _LEVEL_RANK.get(str(level or "intermediate").lower(), 1)
 
 
-def _allowed_for_client(ex: dict, client_rank: int, max_rank: int) -> bool:
+def is_level_allowed(ex: dict, client_level: str | None, max_rank: int | None = None) -> bool:
+    """Проверяет допустимый уровень упражнения с учётом лимита программы."""
+    if max_rank is None:
+        max_rank = min(_rank(client_level) + 1, 2)
     level = str(ex.get("difficulty_level") or "intermediate").lower()
     return _rank(level) <= max_rank
 
@@ -112,15 +118,12 @@ def plan_week(
     max_level = getattr(settings, "max_level_rank", None)
 
     weeks = _weekdays(len(days))
-    client_rank = _rank(client_level)
-    if max_level is None:
-        max_level = min(client_rank + 1, 2)
-
-    available = [ex for ex in pool if _allowed_for_client(ex, client_rank, max_level)]
+    available = [ex for ex in pool if is_level_allowed(ex, client_level, max_level)]
     if not available:
-        available = list(pool)
+        return None
     # Стабильная сортировка с перемешиванием: разнообразие недель.
-    rng = random.Random(seed if seed is not None else getattr(settings, "seed", None))
+    rng = random.Random(seed if seed is not None else getattr(settings, "seed", 0) or 0)
+    available.sort(key=lambda ex: ex["id"])
     available = list(available)
     rng.shuffle(available)
 
@@ -138,6 +141,8 @@ def plan_week(
         entries: list[dict] = []
         used_categories = set()
         groups_this_day: set[str] = set()
+        day_ids: set[int] = set()
+        day_signatures: set[str] = set()
 
         groups = list(day.required_groups)
         if not groups:
@@ -145,11 +150,13 @@ def plan_week(
             for slot in day.slots:
                 if slot.muscle not in groups:
                     groups.append(slot.muscle)
-        main_count = min(len(groups), base_count)
-        schedule = [(groups[i], "main") for i in range(main_count)]
-        schedule += [(groups[i], "secondary") for i in range(main_count, len(groups))]
-        isos = _isolation_schedule(day, groups, iso_count)
-        schedule += isos
+        if day.slots:
+            schedule = [(slot.muscle, slot.kind) for slot in day.slots]
+        else:
+            main_count = min(len(groups), base_count)
+            schedule = [(groups[i], "main") for i in range(main_count)]
+            schedule += [(groups[i], "secondary") for i in range(main_count, len(groups))]
+            schedule += _isolation_schedule(day, groups, iso_count)
 
         for group, kind in schedule:
             candidate = _pick(
@@ -160,6 +167,13 @@ def plan_week(
                 week_roles=week_roles,
             )
             if candidate is None:
+                # Повтор упражнения в другой день допустим, если каталог ограничен.
+                candidate = _pick(
+                    available, group, kind, day_ids, day_signatures,
+                    used_categories, used_per_group, allow_cross_day_same_group,
+                    chosen=[entry["exercise"] for entry in entries], week_roles=week_roles,
+                )
+            if candidate is None:
                 warnings.append(
                     f"«{day.label}»: нет подходящего упражнения на "
                     f"{GROUP_LABELS.get(group, group)} — добавит тренер."
@@ -167,6 +181,8 @@ def plan_week(
                 continue
             used_ids.add(candidate["id"])
             used_signatures.add(_signature(candidate))
+            day_ids.add(candidate["id"])
+            day_signatures.add(_signature(candidate))
             used_per_group[group] = used_per_group.get(group, 0) + 1
             from app.services.similarity import fine_role_key
             week_roles.add(fine_role_key(candidate))
@@ -221,20 +237,24 @@ def _pick(
     def score(ex: dict) -> tuple:
         pattern = str(ex.get("movement_pattern") or "").lower()
         category = _category(pattern)
+        preferred = _MAIN_PATTERN_BY_GROUP.get(group, ()) if kind == "main" else ()
+        pattern_rank = preferred.index(pattern) if pattern in preferred else len(preferred)
         return (
+            0 if kind != "isolation" or pattern in _ISOLATION_PATTERNS else 1,
+            pattern_rank,
             1 if category in used_categories else 0,   # сначала новый паттерн
             0 if (ex.get("source") or "") != "ai_generated" else 1,  # проверенные раньше
             0 if ex.get("equipment") else 1,           # с известным инвентарём
-            used_per_group.get(group, 0) - 1,          # затем редкие у группы
             _rank(ex.get("difficulty_level")),         # сначала проще
             _signature(ex),                            # стабильность
+            ex["id"],
         )
 
     def free(ex: dict) -> bool:
         return (
             ex["id"] not in used_ids
             and _signature(ex) not in used_signatures
-            and group in (ex.get("muscle_groups") or [])
+            and (ex.get("muscle_groups") or [None])[0] == group
         )
 
     def day_safe(ex: dict) -> bool:

@@ -18,6 +18,7 @@ import {
   IconCheck,
   IconClock,
   IconDumbbell,
+  IconShare,
   IconTrending,
 } from '../components/icons'
 import {
@@ -30,6 +31,8 @@ import {
 } from '../lib/plan'
 import { groupPlansByMesocycle } from '../lib/plan'
 import { WorkoutLogModal } from '../components/WorkoutLogModal'
+import { TrainingInsights } from '../components/TrainingInsights'
+import { SharePlanModal } from '../components/SharePlanModal'
 
 const focusTone: Record<string, string> = {
   'Всё тело A': 'from-emerald-500 to-teal-600',
@@ -38,6 +41,7 @@ const focusTone: Record<string, string> = {
 }
 
 export default function ClientDashboard() {
+  const [insightsVersion, setInsightsVersion] = useState(0)
   const navigate = useNavigate()
   const [user] = useState(() => getCurrentUser())
   const [toasts, toast] = useToast()
@@ -50,9 +54,11 @@ export default function ClientDashboard() {
   const [isSending, setIsSending] = useState(false)
   const [logDay, setLogDay] = useState<(TrainingDay & { index: number }) | null>(null)
   const [commentTarget, setCommentTarget] = useState<number | null>(null)
+  const [showShare, setShowShare] = useState(false)
 
-  const handleLogout = () => {
-    logout()
+  const handleLogout = async () => {
+    // Сервер отзывает refresh-сессию; переход — после ответа.
+    await logout()
     navigate('/', { replace: true })
   }
 
@@ -142,11 +148,26 @@ export default function ClientDashboard() {
             day={logDay}
             onClose={() => setLogDay(null)}
             onSaved={async () => {
+              setInsightsVersion((version) => version + 1)
               toast.success('Тренировка записана — отметка «Выполнено» появится на карточке')
               if (selected) await openPlan(selected.id)
             }}
           />
         ) : null}
+
+        <SharePlanModal
+          open={showShare}
+          plan={selected}
+          onClose={() => setShowShare(false)}
+          onNotify={(message, tone) =>
+            tone === 'success' ? toast.success(message) : toast.error(message)
+          }
+        />
+
+        <details className="mb-6 rounded-xl border border-border bg-surface p-4">
+          <summary className="cursor-pointer font-semibold">История и прогресс тренировок</summary>
+          <div className="mt-4"><TrainingInsights key={insightsVersion} /></div>
+        </details>
 
         {isLoading ? (
           <div className="py-16 text-center text-sm text-muted-foreground">Загружаем планы…</div>
@@ -218,6 +239,15 @@ export default function ClientDashboard() {
                       <Badge tone="inverse">
                         <IconCheck size={12} /> Утверждён
                       </Badge>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        className="text-emerald-700"
+                        leadingIcon={<IconShare size={14} />}
+                        onClick={() => setShowShare(true)}
+                      >
+                        Поделиться
+                      </Button>
                     </div>
                     <div className="grid grid-cols-2 divide-x divide-border/60 sm:grid-cols-4">
                       <Metric icon={<IconCalendar size={15} />} label="Тренировок" value={volume.trainingDays} />

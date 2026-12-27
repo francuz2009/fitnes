@@ -7,6 +7,7 @@ import { formatDate, statusMeta } from '../lib/plan'
 interface Props {
   weeks: PlanSummary[]
   onOpen: (plan: PlanSummary) => void
+  onDelete?: (plan: PlanSummary) => void
   clientId?: number
 }
 
@@ -16,8 +17,15 @@ const statusTone: Record<string, 'neutral' | 'primary' | 'success'> = {
   Утверждён: 'success',
 }
 
+function isNewPlan(createdAt: string): boolean {
+  const hasTimezone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(createdAt)
+  const timestamp = Date.parse(hasTimezone ? createdAt : `${createdAt}Z`)
+  const age = Date.now() - timestamp
+  return Number.isFinite(timestamp) && age >= 0 && age < 24 * 60 * 60 * 1000
+}
+
 /** Группа недель одного мезоцикла: сворачиваемый список с прогрессом. */
-export function MesocycleGroup({ weeks, onOpen }: Props) {
+export function MesocycleGroup({ weeks, onOpen, onDelete }: Props) {
   const [open, setOpen] = useState(true)
   const total = weeks.length
   const done = weeks.filter((w) => w.status === 'approved').length
@@ -28,7 +36,7 @@ export function MesocycleGroup({ weeks, onOpen }: Props) {
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        className="flex w-full items-center gap-3 px-4 py-3 text-left transition hover:bg-muted/50"
+        className="flex w-full min-w-0 flex-wrap items-center gap-3 px-3 py-3 text-left transition hover:bg-muted/50 sm:px-4"
       >
         <span className="grid h-9 w-9 place-items-center rounded-lg bg-primary text-xs font-bold text-primary-foreground">
           {total}
@@ -56,11 +64,11 @@ export function MesocycleGroup({ weeks, onOpen }: Props) {
             const status = statusMeta(week.status)
             const weekNum = week.mesocycle_week ?? i + 1
             return (
-              <li key={week.id}>
+              <li key={week.id} className="flex items-center">
                 <button
                   type="button"
                   onClick={() => onOpen(week)}
-                  className="group flex w-full items-center gap-3 px-4 py-2.5 text-left transition hover:bg-muted/50"
+                  className="group flex min-w-0 flex-1 items-center gap-3 px-4 py-2.5 text-left transition hover:bg-muted/50"
                 >
                   <span className="grid h-7 w-7 place-items-center rounded-md bg-muted text-xs font-bold text-muted-foreground">
                     {weekNum}
@@ -73,12 +81,23 @@ export function MesocycleGroup({ weeks, onOpen }: Props) {
                       #{week.id} · {week.ai_model_version}
                     </Text>
                   </span>
+                  {isNewPlan(week.created_at) && <Badge tone="primary">Новый</Badge>}
                   <Badge tone={statusTone[status.label] ?? 'neutral'}>{status.label}</Badge>
                   <IconChevronRight
                     size={14}
                     className="text-muted-foreground/60 transition group-hover:text-primary"
                   />
                 </button>
+                {onDelete && (
+                  <button
+                    type="button"
+                    className="mr-3 rounded-lg px-2 py-1 text-sm text-danger hover:bg-danger-soft"
+                    aria-label={`Удалить план #${week.id}`}
+                    onClick={() => onDelete(week)}
+                  >
+                    Удалить
+                  </button>
+                )}
               </li>
             )
           })}

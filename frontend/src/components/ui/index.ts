@@ -9,6 +9,8 @@ export {
   CardFooter,
 } from './card/Card'
 export { Input, Textarea, Select } from './input/Input'
+export { BaseSelect } from './select/BaseSelect'
+export type { SelectOption } from './select/BaseSelect'
 export type { InputProps, TextareaProps, SelectProps } from './input/Input'
 export { Text } from './text/Text'
 export type { TextVariant, TextProps } from './text/Text'

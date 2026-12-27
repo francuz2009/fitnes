@@ -9,6 +9,7 @@ import type {
   ExerciseMedia,
   ExerciseMediaCreate,
   ExerciseMediaUpdate,
+  TrainerOption,
 } from './types'
 
 export interface GetExercisesOptions {
@@ -100,9 +101,9 @@ export async function getTrainerClients(): Promise<Client[]> {
   return data
 }
 
-export async function getTrainers() {
+export async function getTrainers(): Promise<TrainerOption[]> {
   const { data } = await api.get('/api/trainers')
-  return data
+  return data as TrainerOption[]
 }
 
 export async function assignWorkout(

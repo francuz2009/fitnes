@@ -69,7 +69,7 @@ def test_focus_is_taken_from_skeleton():
 
     days = resolve_scheme(3, "beginner").apply(3)
     fixed, _ = _order_and_validate_days(draft, days)
-    assert fixed.days[0].focus == "Всё тело A"
+    assert fixed.days[0].focus == days[0].label
 
 
 def test_duplicate_weekdays_dropped():
