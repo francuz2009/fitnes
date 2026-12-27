@@ -34,6 +34,12 @@ class AuthorRoleEnum(str, enum.Enum):
     client = "client"
     trainer = "trainer"
 
+class OneTimeTokenPurposeEnum(str, enum.Enum):
+    """Назначение одноразового токена в письме."""
+    email_verification = "email_verification"
+    password_reset = "password_reset"
+    trainer_invite = "trainer_invite"
+
 # ==========================================
 # МОДЕЛИ
 # ==========================================
@@ -51,6 +57,12 @@ class User(Base):
     full_name = Column(String, nullable=False)
     role = Column(String, nullable=False)
     trainer_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+
+    # Подтверждение email: до подтверждения вход в аккаунт запрещён.
+    email_verified = Column(Boolean, nullable=False, default=False, server_default="false")
+    email_verified_at = Column(DateTime, nullable=True)
+    # Пароль выдан приглашением тренера — нужно принудительно сменить.
+    must_change_password = Column(Boolean, nullable=False, default=False, server_default="false")
 
     # Поля профиля клиента (из ТЗ)
     age = Column(Integer, nullable=True)
@@ -292,3 +304,83 @@ class PlanVersion(Base):
 
     plan = relationship("WeeklyPlan", back_populates="versions")
     changed_by = relationship("User", foreign_keys=[changed_by_user_id])
+
+
+class AuthSession(Base):
+    """Серверная сессия обновления токена (refresh-токен в httpOnly-куке).
+
+    Храним только SHA-256 от токена: утечка таблицы не даёт готовых токенов.
+    Отзыв строки мгновенно завершает сессию (выход, смена пароля).
+    """
+    __tablename__ = "auth_sessions"
+    __table_args__ = (
+        Index("ix_auth_sessions_user_active", "user_id", "revoked_at"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(
+        Integer,
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    token_hash = Column(String(64), unique=True, nullable=False, index=True)
+    user_agent = Column(String(255), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    expires_at = Column(DateTime, nullable=False, index=True)
+    revoked_at = Column(DateTime, nullable=True)
+
+    user = relationship("User", foreign_keys=[user_id])
+
+
+class OneTimeToken(Base):
+    """Одноразовый токен из письма: подтверждение email, сброс пароля, приглашение.
+
+    Хранится только SHA-256. Использованный помечается consumed_at и повторно
+    не принимается — защита от повторного проигрывания ссылки из письма.
+    """
+    __tablename__ = "one_time_tokens"
+    __table_args__ = (
+        Index("ix_one_time_tokens_lookup", "token_hash", "purpose"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(
+        Integer,
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    token_hash = Column(String(64), unique=True, nullable=False, index=True)
+    purpose = Column(SQLEnum(OneTimeTokenPurposeEnum), nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    expires_at = Column(DateTime, nullable=False, index=True)
+    consumed_at = Column(DateTime, nullable=True)
+
+    user = relationship("User", foreign_keys=[user_id])
+
+
+class TrainingTemplate(Base):
+    """Снимок плана тренера для повторного применения."""
+    __tablename__ = "training_templates"
+
+    id = Column(Integer, primary_key=True)
+    trainer_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    source_plan_id = Column(Integer, ForeignKey("weekly_plans.id", ondelete="SET NULL"), nullable=True)
+    name = Column(String(200), nullable=False)
+    description = Column(Text, nullable=False, default="")
+    plan_data = Column(JSONB, nullable=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
+class PlanReview(Base):
+    """Оценка тренером результата генерации плана."""
+    __tablename__ = "plan_reviews"
+
+    id = Column(Integer, primary_key=True)
+    plan_id = Column(Integer, ForeignKey("weekly_plans.id"), nullable=False, index=True)
+    trainer_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    rating = Column(Integer, nullable=False)
+    edits = Column(String(16), nullable=False)
+    notes = Column(Text, nullable=False, default="")
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)

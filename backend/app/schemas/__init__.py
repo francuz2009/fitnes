@@ -4,6 +4,14 @@
 """
 
 from .auth import (
+    ChangePasswordRequest,
+    EmailRequest,
+    InviteTrainerRequest,
+    MessageResponse,
+    PasswordPolicyResponse,
+    PasswordResetRequest,
+    SessionInfo,
+    TokenActionRequest,
     TokenResponse,
     UserLogin,
     UserRegister,
@@ -12,6 +20,7 @@ from .auth import (
 from .users import (
     ClientResponse,
     NotesInsight,
+    PublicTrainerResponse,
     UserProfile,
     UserProfileUpdate,
 )
@@ -59,12 +68,21 @@ from .trainers import AssignWorkoutRequest
 
 
 __all__ = [
+    "ChangePasswordRequest",
+    "EmailRequest",
+    "InviteTrainerRequest",
+    "MessageResponse",
+    "PasswordPolicyResponse",
+    "PasswordResetRequest",
+    "SessionInfo",
+    "TokenActionRequest",
     "UserRegister",
     "UserLogin",
     "TokenResponse",
     "UserProfile",
     "UserProfileUpdate",
     "ClientResponse",
+    "PublicTrainerResponse",
     "NotesInsight",
     "ExerciseCreate",
     "ExerciseResponse",

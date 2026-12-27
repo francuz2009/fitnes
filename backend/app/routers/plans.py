@@ -3,11 +3,15 @@ import uuid
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
+from pydantic import ValidationError
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.auth import get_current_user
 from app.database import get_db, get_db_session
-from app.models import PlanGenerationLog, User, WeeklyPlan
+from app.models import (
+    PlanComment, PlanGenerationLog, PlanReview, PlanVersion, TrainingTemplate, User, WeeklyPlan,
+)
 from app.schemas.plans import (
     ExerciseAddRequest,
     ExerciseReplaceRequest,
@@ -19,6 +23,7 @@ from app.schemas.plans import (
     PlanVersionDetail,
     PlanVersionSummary,
     RevertResponse,
+    WeeklyPlanDraft,
     RegenerateDayRequest,
 )
 from app.services.plan_day_service import regenerate_day_in_plan
@@ -35,6 +40,7 @@ from app.services.plan_service import (
     generation_tasks,
 )
 from app.services.weight_updater import on_plan_approved
+from app.services.rule_engine import blocking_plan_issues
 
 logger = logging.getLogger(__name__)
 
@@ -180,8 +186,11 @@ def check_generation_status(
 
 # ─── Чтение и approve ─────────────────────────────────────────────────────────
 
-def _get_plan_or_404(plan_id: int, db: Session) -> WeeklyPlan:
-    plan = db.query(WeeklyPlan).filter(WeeklyPlan.id == plan_id).first()
+def _get_plan_or_404(plan_id: int, db: Session, lock: bool = False) -> WeeklyPlan:
+    query = db.query(WeeklyPlan).filter(WeeklyPlan.id == plan_id)
+    if lock:
+        query = query.with_for_update()
+    plan = query.first()
     if not plan:
         raise HTTPException(status_code=404, detail="План не найден")
     return plan
@@ -306,6 +315,16 @@ def approve_plan(
     # Повторный approve запускал flywheel-обновление весов ещё раз.
     if plan.status == "approved":
         raise HTTPException(status_code=409, detail="План уже утверждён")
+
+    try:
+        draft = WeeklyPlanDraft.model_validate(plan.plan_data)
+    except ValidationError:
+        raise HTTPException(status_code=422, detail="Некорректная структура плана") from None
+    if plan.client is None:
+        raise HTTPException(status_code=422, detail="Клиент плана не найден")
+    issues = blocking_plan_issues(draft, plan.client, db)
+    if issues:
+        raise HTTPException(status_code=422, detail="; ".join(issues))
 
     plan.status = "approved"
     plan.approved_at = datetime.now(timezone.utc)
@@ -641,3 +660,31 @@ def regenerate_day_endpoint(
         raise HTTPException(
             status_code=500, detail=f"{type(e).__name__}: {e}",
         )
+
+
+@router.delete("/{plan_id}", status_code=204)
+def delete_plan(
+    plan_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> None:
+    if current_user.role not in ("trainer", "admin"):
+        raise HTTPException(403, "Доступ запрещён")
+    plan = _get_plan_or_404(plan_id, db, True)
+    if current_user.role == "trainer" and plan.trainer_id != current_user.id:
+        raise HTTPException(403, "Вы не являетесь тренером этого клиента")
+    if (plan.plan_data or {}).get("completed_days"):
+        raise HTTPException(409, "Нельзя удалить план с выполненными тренировками")
+
+    # Снимки шаблонов и журнал результатов сохраняются.
+    try:
+        db.query(TrainingTemplate).filter(TrainingTemplate.source_plan_id == plan_id).update(
+            {TrainingTemplate.source_plan_id: None}, synchronize_session=False,
+        )
+        for model in (PlanComment, PlanGenerationLog, PlanReview, PlanVersion):
+            db.query(model).filter(model.plan_id == plan_id).delete(synchronize_session=False)
+        db.delete(plan)
+        db.commit()
+    except SQLAlchemyError:
+        db.rollback()
+        raise

@@ -189,7 +189,7 @@ export function WorkoutLogModal({ open, planId, day, onClose, onSaved }: Props) 
                       </Button>
                     </div>
 
-                    <div className="mt-3 grid grid-cols-3 gap-2">
+                    <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
                       <label className="flex flex-col gap-1">
                         <Text variant="caption" as="span">
                           Подходов

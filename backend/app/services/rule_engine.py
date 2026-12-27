@@ -23,7 +23,6 @@ LLM не принимает финальных решений о безопас�
 Rule Engine не мутирует draft — только возвращает warnings.
 """
 import logging
-import re
 
 from sqlalchemy.orm import Session
 
@@ -154,11 +153,42 @@ def _conflicts(lim: str, contraindications: list[str]) -> list[str]:
     return hits
 
 
+def has_limitation_conflict(exercise: dict, limitations: list[str]) -> bool:
+    """Использует те же совпадения ограничений, что и Rule Engine."""
+    contraindications = exercise.get("contraindications") or []
+    return any(_conflicts(lim, contraindications) for lim in limitations)
+
+
 def _load_exercises(db: Session, variant_ids: list[int]) -> dict[int, Exercise]:
     if not variant_ids:
         return {}
     rows = db.query(Exercise).filter(Exercise.id.in_(variant_ids)).all()
     return {r.id: r for r in rows}
+
+
+def blocking_plan_issues(draft: WeeklyPlanDraft, client: User, db: Session) -> list[str]:
+    """Проверяет однозначные причины для отказа в утверждении."""
+    exercises = [ex for day in draft.days for ex in day.exercises]
+    if not exercises:
+        return ["В плане нет упражнений."]
+    catalog = _load_exercises(db, [ex.exercise_variant_id for ex in exercises])
+    limitations = {
+        " ".join(lim.casefold().split()) for lim in (client.extracted_limitations or [])
+        if lim.strip()
+    }
+    issues = []
+    for ex in exercises:
+        entry = catalog.get(ex.exercise_variant_id)
+        if entry is None:
+            issues.append(f"Упражнение ID {ex.exercise_variant_id} отсутствует в каталоге.")
+            continue
+        matches = [
+            label for label in (entry.contraindications or [])
+            if " ".join(label.casefold().split()) in limitations
+        ]
+        if matches:
+            issues.append(f"«{entry.name}»: конфликт с ограничением «{matches[0]}».")
+    return list(dict.fromkeys(issues))
 
 
 def _is_bodyweight_only(ex_obj: Exercise) -> bool:
@@ -215,6 +245,7 @@ def run_rule_engine(
     client: User,
     db: Session,
     days: list | None = None,
+    expected_sessions: int | None = None,
 ) -> list[str]:
     """
     Проверка недельного черновика.
@@ -231,9 +262,10 @@ def run_rule_engine(
     # Правило 1: число дней тренировок == weekly_sessions
     # (дни отдыха не считаются; ТЗ 3.3: «число тренировочных дней ≤ weekly_sessions»)
     training_days = [d for d in draft.days if getattr(d, "exercises", None)]
-    if client.weekly_sessions and len(training_days) != client.weekly_sessions:
+    sessions = expected_sessions if expected_sessions is not None else client.weekly_sessions
+    if sessions and len(training_days) != sessions:
         warnings.append(
-            f"Несоответствие: клиент запланировал {client.weekly_sessions} тренировок/нед, "
+            f"Несоответствие: запланировано {sessions} тренировок/нед, "
             f"но в плане {len(training_days)} тренировочных дней."
         )
 

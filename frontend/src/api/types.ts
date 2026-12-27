@@ -3,6 +3,14 @@ export interface UserPayload {
   email: string
   full_name: string
   role: 'admin' | 'trainer' | 'client'
+  email_verified?: boolean
+  must_change_password?: boolean
+}
+
+/** Карточка тренера в публичном списке — намеренно без email. */
+export interface TrainerOption {
+  id: number
+  full_name: string
 }
 
 export type FitnessLevel = 'beginner' | 'intermediate' | 'advanced'
@@ -95,6 +103,11 @@ export interface WeeklyPlanDraft {
   days: TrainingDay[]
   agent_notes: string
   warnings: string[]
+  quality_report?: {
+    checks: { code: string; passed: boolean; detail: string }[]
+    exercise_count: number
+    training_days: number
+  } | null
   completed_days?: Record<string, CompletedDayInfo>
 }
 

@@ -1,18 +1,33 @@
 import { useEffect, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { login, register, getTrainers, getCurrentUser } from '../api'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
+import {
+  getPasswordPolicy,
+  getTrainers,
+  hasSession,
+  login,
+  register,
+  resendVerification,
+  type PasswordPolicy,
+} from '../api'
+import type { TrainerOption } from '../api'
 import { Alert, Button, Input, Select, Text } from '../components/ui'
+import { PasswordField } from '../components/PasswordField'
 import {
   IconSparkles,
   IconTrending,
   IconUsers,
   IconMail,
-  IconLock,
   IconUser,
 } from '../components/icons'
 
-type Mode = 'login' | 'register'
-type Trainer = { id: number; full_name: string }
+type Mode = 'login' | 'register' | 'sent'
+
+const DEFAULT_POLICY: PasswordPolicy = {
+  min_length: 8,
+  max_length: 128,
+  classes_required: 3,
+  blocked_common: true,
+}
 
 const highlights = [
   {
@@ -32,52 +47,94 @@ const highlights = [
   },
 ]
 
+function extractDetail(error: unknown, fallback: string): string {
+  const apiError = error as { response?: { data?: { detail?: unknown } } }
+  const detail = apiError.response?.data?.detail
+  return typeof detail === 'string' ? detail : fallback
+}
+
 export default function AuthPage() {
   const navigate = useNavigate()
+  const location = useLocation()
+  const from = (location.state as { from?: unknown } | null)?.from
+  const destination = typeof from === 'string' && from.startsWith('/dashboard/') ? from : '/dashboard'
   const [mode, setMode] = useState<Mode>('login')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [fullName, setFullName] = useState('')
-  const [role, setRole] = useState<'trainer' | 'client'>('trainer')
   const [trainerId, setTrainerId] = useState<number | null>(null)
-  const [trainers, setTrainers] = useState<Trainer[]>([])
+  const [trainers, setTrainers] = useState<TrainerOption[]>([])
+  const [policy, setPolicy] = useState<PasswordPolicy>(DEFAULT_POLICY)
   const [error, setError] = useState('')
   const [isLoading, setIsLoading] = useState(false)
+  const [notVerified, setNotVerified] = useState(false)
+  const [resent, setResent] = useState(false)
+  const [sentMessage, setSentMessage] = useState('')
 
   useEffect(() => {
-    if (getCurrentUser()) navigate('/dashboard', { replace: true })
-  }, [navigate])
+    if (hasSession()) navigate(destination, { replace: true })
+  }, [navigate, destination])
 
   useEffect(() => {
     if (mode !== 'register') return
     getTrainers()
-      .then((list) => setTrainers(list as Trainer[]))
+      .then(setTrainers)
       .catch(() => setTrainers([]))
+    getPasswordPolicy()
+      .then(setPolicy)
+      .catch(() => {
+        // Оставляем дефолтную политику: сервер проверит пароль в любом случае.
+      })
   }, [mode])
+
+  const switchMode = (next: Mode) => {
+    setMode(next)
+    setError('')
+    setNotVerified(false)
+    setResent(false)
+  }
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault()
     setError('')
+    setNotVerified(false)
     setIsLoading(true)
     try {
       if (mode === 'login') {
         await login(email, password)
-      } else {
-        if (role === 'client' && !trainerId) {
-          setError('Выберите тренера из списка')
-          setIsLoading(false)
-          return
-        }
-        await register(email, password, fullName, role, trainerId)
+        navigate(destination, { replace: true })
+        return
       }
-      navigate('/dashboard', { replace: true })
+
+      if (!trainerId) {
+        setError('Выберите тренера из списка')
+        return
+      }
+      const result = await register(email, password, fullName, trainerId)
+      setSentMessage(result.message)
+      setMode('sent')
     } catch (err: unknown) {
-      const apiError = err as { response?: { data?: { detail?: string } } }
-      setError(apiError.response?.data?.detail ?? 'Не удалось выполнить вход. Проверьте данные.')
+      const status = (err as { response?: { status?: number } }).response?.status
+      setError(extractDetail(err, 'Не удалось выполнить действие. Проверьте данные.'))
+      // 403 на входе означает неподтверждённую почту — предлагаем переотправку.
+      setNotVerified(status === 403)
     } finally {
       setIsLoading(false)
     }
   }
+
+  const resend = async () => {
+    setResent(false)
+    try {
+      await resendVerification(email)
+      setResent(true)
+    } catch {
+      setError('Не удалось отправить письмо. Попробуйте позже.')
+    }
+  }
+
+  const isRegister = mode === 'register'
+  const isSent = mode === 'sent'
 
   return (
     <div className="surface-gradient flex min-h-screen items-center justify-center bg-background px-4 py-10">
@@ -117,32 +174,35 @@ export default function AuthPage() {
             <BrandLogo dark />
           </div>
 
-          <div className="mb-6 inline-flex rounded-xl bg-muted p-1">
-            {(['login', 'register'] as Mode[]).map((item) => (
-              <button
-                key={item}
-                type="button"
-                onClick={() => {
-                  setMode(item)
-                  setError('')
-                }}
-                aria-pressed={mode === item}
-                className={`rounded-lg px-4 py-1.5 text-sm font-semibold transition ${
-                  mode === item ? 'bg-surface text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                {item === 'login' ? 'Вход' : 'Регистрация'}
-              </button>
-            ))}
-          </div>
+          {!isSent ? (
+            <div className="mb-6 inline-flex rounded-xl bg-muted p-1">
+              {(['login', 'register'] as const).map((item) => (
+                <button
+                  key={item}
+                  type="button"
+                  onClick={() => switchMode(item)}
+                  aria-pressed={mode === item}
+                  className={`rounded-lg px-4 py-1.5 text-sm font-semibold transition ${
+                    mode === item
+                      ? 'bg-surface text-foreground shadow-xs'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  {item === 'login' ? 'Вход' : 'Регистрация'}
+                </button>
+              ))}
+            </div>
+          ) : null}
 
           <Text as="h2" variant="display-md">
-            {mode === 'login' ? 'С возвращением' : 'Создайте аккаунт'}
+            {isSent ? 'Проверьте почту' : isRegister ? 'Создайте аккаунт' : 'С возвращением'}
           </Text>
           <Text variant="body-sm" className="mt-1">
-            {mode === 'login'
-              ? 'Войдите, чтобы продолжить работу с планами.'
-              : 'Пилотный доступ: 5 тренеров и 30 клиентов.'}
+            {isSent
+              ? 'Мы отправили ссылку для подтверждения адреса.'
+              : isRegister
+                ? 'Регистрация для клиентов. Тренеров приглашает администратор.'
+                : 'Войдите, чтобы продолжить работу с планами.'}
           </Text>
 
           {error ? (
@@ -151,44 +211,47 @@ export default function AuthPage() {
             </div>
           ) : null}
 
-          <form onSubmit={submit} className="mt-6 space-y-5">
-            {mode === 'register' && (
-              <>
-                <Input
-                  label="ФИО"
-                  value={fullName}
-                  onChange={(event) => setFullName(event.target.value)}
-                  placeholder="Иванова Анна"
-                  autoComplete="name"
-                  required
-                  icon={<IconUser size={18} />}
-                />
+          {notVerified ? (
+            <div className="mt-3 space-y-2">
+              <Button variant="outline" block onClick={resend}>
+                Отправить письмо подтверждения ещё раз
+              </Button>
+              {resent ? <Alert tone="info">Если аккаунт существует, письмо отправлено.</Alert> : null}
+            </div>
+          ) : null}
 
-                <div>
-                  <Text variant="caption" className="mb-1.5 block">
-                    Роль
-                  </Text>
-                  <div className="grid grid-cols-2 gap-2">
-                    {(['trainer', 'client'] as const).map((value) => (
-                      <Button
-                        key={value}
-                        type="button"
-                        variant={role === value ? 'primary' : 'outline'}
-                        block
-                        onClick={() => setRole(value)}
-                        aria-pressed={role === value}
-                      >
-                        {value === 'trainer' ? 'Я тренер' : 'Я клиент'}
-                      </Button>
-                    ))}
-                  </div>
-                </div>
+          {isSent ? (
+            <div className="mt-5 space-y-4">
+              <Alert tone="success" title="Аккаунт создан">
+                {sentMessage}
+              </Alert>
+              <Text variant="body-sm">
+                Перешли по ссылке из письма? Не забудьте проверить папку «Спам».
+              </Text>
+              <Button variant="outline" block onClick={() => switchMode('login')}>
+                Уже подтвердил — ко входу
+              </Button>
+            </div>
+          ) : (
+            <form onSubmit={submit} className="mt-6 space-y-5">
+              {isRegister ? (
+                <>
+                  <Input
+                    label="ФИО"
+                    value={fullName}
+                    onChange={(event) => setFullName(event.target.value)}
+                    placeholder="Иванова Анна"
+                    autoComplete="name"
+                    required
+                    icon={<IconUser size={18} />}
+                  />
 
-                {role === 'client' && (
                   <Select
                     label="Ваш тренер"
                     value={trainerId ?? ''}
-                    onChange={(event) => setTrainerId(event.target.value ? Number(event.target.value) : null)}
+                    onChange={(event) =>
+                      setTrainerId(event.target.value ? Number(event.target.value) : null)
+                    }
                     required
                   >
                     <option value="">— выберите тренера —</option>
@@ -198,37 +261,57 @@ export default function AuthPage() {
                       </option>
                     ))}
                   </Select>
-                )}
-              </>
-            )}
+                  {trainers.length === 0 ? (
+                    <Text variant="caption">
+                      Список тренеров пуст — попросите администратора пригласить тренера.
+                    </Text>
+                  ) : null}
+                </>
+              ) : null}
 
-            <Input
-              label="Email"
-              type="email"
-              value={email}
-              onChange={(event) => setEmail(event.target.value)}
-              placeholder="trainer@example.com"
-              autoComplete="email"
-              required
-              icon={<IconMail size={18} />}
-            />
+              <Input
+                label="Email"
+                type="email"
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+                placeholder="trainer@example.com"
+                autoComplete="email"
+                required
+                icon={<IconMail size={18} />}
+              />
 
-            <Input
-              label="Пароль"
-              type="password"
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              placeholder="Минимум 6 символов"
-              autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
-              minLength={6}
-              required
-              icon={<IconLock size={18} />}
-            />
+              {isRegister ? (
+                <PasswordField
+                  label="Пароль"
+                  value={password}
+                  onChange={setPassword}
+                  policy={{ minLength: policy.min_length, classesRequired: policy.classes_required }}
+                  autoComplete="new-password"
+                />
+              ) : (
+                <Input
+                  label="Пароль"
+                  type="password"
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                  autoComplete="current-password"
+                  required
+                />
+              )}
 
-            <Button type="submit" size="lg" block loading={isLoading} className="mt-2">
-              {mode === 'login' ? 'Войти' : 'Создать аккаунт'}
-            </Button>
-          </form>
+              <Button type="submit" size="lg" block loading={isLoading} className="mt-2">
+                {isRegister ? 'Создать аккаунт' : 'Войти'}
+              </Button>
+
+              {!isRegister ? (
+                <Text variant="caption" className="text-center">
+                  <Link to="/forgot-password" className="font-semibold text-primary hover:underline">
+                    Забыли пароль?
+                  </Link>
+                </Text>
+              ) : null}
+            </form>
+          )}
 
           <Text variant="caption" className="mt-6 text-center">
             ИИ формирует черновик. Итоговую ответственность за план несёт тренер.

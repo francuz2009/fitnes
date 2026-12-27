@@ -1,7 +1,23 @@
 export * from './types'
 
-export { login, register, logout, getCurrentUser } from './auth'
-export { default as api } from './client'
+export {
+  acceptInvite,
+  changePassword,
+  getCurrentUser,
+  getPasswordPolicy,
+  hasSession,
+  login,
+  logout,
+  register,
+  requestPasswordReset,
+  resendVerification,
+  resetPassword,
+  restoreSession,
+  verifyEmail,
+} from './auth'
+export type { AuthResult, MessageResponse, PasswordPolicy } from './auth'
+export { default as api, getAccessToken, setSessionExpiredHandler } from './client'
+export { default } from './client'
 
 export {
   generatePlan,

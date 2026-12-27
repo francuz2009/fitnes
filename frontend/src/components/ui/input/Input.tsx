@@ -1,5 +1,7 @@
 import React, { forwardRef, useId } from 'react'
 import { cn } from '../../../lib/utils'
+import { BaseSelect } from '../select/BaseSelect'
+import type { SelectOption } from '../select/BaseSelect'
 
 const controlBase =
   'w-full rounded-lg border border-border bg-surface px-3 text-sm text-foreground transition ' +
@@ -116,27 +118,45 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(
 
 Textarea.displayName = 'Textarea'
 
-export interface SelectProps extends React.SelectHTMLAttributes<HTMLSelectElement> {
+export interface SelectProps {
   label?: string
   hint?: string
   error?: string
+  id?: string
+  value?: string | number
+  onChange: (event: { target: { value: string } }) => void
+  children: React.ReactNode
+  disabled?: boolean
+  required?: boolean
+  name?: string
+  className?: string
+  'aria-label'?: string
 }
 
-export const Select = forwardRef<HTMLSelectElement, SelectProps>(
-  ({ label, hint, error, className, id, children, ...props }, ref) => {
+export const Select = forwardRef<HTMLButtonElement, SelectProps>(
+  ({ label, hint, error, className, id, children, value, onChange, disabled, required, name, 'aria-label': ariaLabel }, ref) => {
     const autoId = useId()
     const fieldId = id ?? autoId
+    const options: SelectOption[] = React.Children.toArray(children).flatMap((child) => {
+      if (!React.isValidElement<{ value?: string | number; children?: React.ReactNode; disabled?: boolean }>(child) || child.type !== 'option') return []
+      return [{ value: String(child.props.value ?? child.props.children ?? ''), label: child.props.children, disabled: child.props.disabled }]
+    })
     return (
       <FieldWrapper label={label} hint={hint} error={error} id={fieldId}>
-        <select
-          ref={ref}
+        <BaseSelect
+          triggerRef={ref}
           id={fieldId}
-          aria-invalid={error ? true : undefined}
-          className={cn(controlBase, 'h-10 cursor-pointer py-0 pr-8', error && 'border-danger', className)}
-          {...props}
-        >
-          {children}
-        </select>
+          label={ariaLabel || label}
+          value={String(value ?? '')}
+          options={options}
+          onValueChange={(next) => onChange({ target: { value: next } })}
+          disabled={disabled}
+          required={required}
+          invalid={Boolean(error)}
+          describedBy={error ? `${fieldId}-error` : hint ? `${fieldId}-hint` : undefined}
+          name={name}
+          className={cn(error && 'border-danger', className)}
+        />
       </FieldWrapper>
     )
   }

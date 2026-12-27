@@ -224,3 +224,18 @@ export const IconRefresh = (p: IconProps) => (
     <path d="M20 11a8 8 0 1 0-2.3 6.3M20 4.5V11h-6.5" />
   </svg>
 )
+
+export const IconShare = (p: IconProps) => (
+  <svg {...base(p)}>
+    <circle cx="18" cy="5" r="3" />
+    <circle cx="6" cy="12" r="3" />
+    <circle cx="18" cy="19" r="3" />
+    <path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4" />
+  </svg>
+)
+
+export const IconSend = (p: IconProps) => (
+  <svg {...base(p)}>
+    <path d="M21.5 3.5 10.5 14.5M21.5 3.5l-7 18-4-7.5-7.5-4 18.5-6.5Z" />
+  </svg>
+)

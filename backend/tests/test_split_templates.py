@@ -48,8 +48,8 @@ def test_every_group_has_russian_label():
 
 
 def test_resolve_scheme_by_sessions():
-    assert resolve_scheme(2).code == "full_body_2"
-    assert resolve_scheme(3).code == "full_body_3"
+    assert resolve_scheme(2).code == "upper_lower_2"
+    assert resolve_scheme(3).code == "ppl_3"
     assert resolve_scheme(4).code == "upper_lower_4"
     assert resolve_scheme(5).code == "ppl_upper_5"
     assert resolve_scheme(6).code == "ppl_6"
@@ -57,7 +57,7 @@ def test_resolve_scheme_by_sessions():
 
 def test_resolve_scheme_level_does_not_jump_scheme():
     # Продвинутый с 3 тренировками не должен получать 6-дневный PPL.
-    assert resolve_scheme(3, "advanced").code == "full_body_3"
+    assert resolve_scheme(3, "advanced").code == "ppl_3"
 
 
 def test_resolve_scheme_clamps_days():
@@ -228,7 +228,7 @@ def test_semantic_duplicates_no_false_positive_for_chest_day():
 def test_build_plan_prompt_includes_split_skeleton():
     from app.services.agent.prompts import MAX_PROMPT_CHARS, build_plan_prompt
 
-    scheme = resolve_scheme(3)
+    scheme = resolve_scheme(3, preferred_code="full_body_3")
     days = scheme.apply(3)
     prompt = build_plan_prompt(
         {"fitness_level": "beginner", "extracted_limitations": []},

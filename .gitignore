@@ -83,3 +83,11 @@ pnpm-debug.log*
 .cache/
 # Сейфлайны/отчёты диагностики песочницы
 .dsh-acl-recovery/
+
+.dsh/
+# Служебные файлы, если harness запущен из корня репо
+.dsh-sessions/
+.dsh-state/
+.dsh-cache/
+.dsh-tmp/
+dsh-*.log

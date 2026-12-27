@@ -20,7 +20,7 @@
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 # ─── Группы мышц (сырое значение БД → gross-группа) ─────────────────────────
 
@@ -444,6 +444,12 @@ _SHOULDERS_ABS = DayFocus(
 # ─── Схемы по числу тренировок ──────────────────────────────────────────────
 
 SPLIT_SCHEMES: dict[int, tuple[SplitScheme, ...]] = {
+    1: (
+        SplitScheme(
+            code="full_body_1", label="Фулбади · 1 день", family="full_body",
+            days_per_week=1, days=(_FULL_BODY_A,), min_groups_per_day=3,
+        ),
+    ),
     2: (
         SplitScheme(
             code="full_body_2", label="Фулбади · 2 дня", family="full_body",
@@ -530,12 +536,27 @@ SPLIT_SCHEMES: dict[int, tuple[SplitScheme, ...]] = {
             notes="Двойной PPL — каждая мышца 2×/нед.",
         ),
     ),
+    7: (
+        SplitScheme(
+            code="ppl_7", label="PPL + плечи и пресс · 7 дней", family="push_pull_legs",
+            days_per_week=7, level="advanced",
+            days=(_PUSH, _PULL, _LEGS, _PUSH, _PULL, _LEGS, _SHOULDERS_ABS),
+            min_groups_per_day=2,
+            notes="Семь занятий не оставляют дня отдыха. Проверьте восстановление с тренером.",
+        ),
+    ),
 }
 
 DEFAULT_SCHEME_BY_LEVEL: dict[str, str] = {
     "beginner": "full_body_3",
     "intermediate": "upper_lower_4",
     "advanced": "ppl_6",
+}
+
+# Для автоматического плана по группам выбираем схему под доступное число дней.
+DEFAULT_SPLIT_BY_SESSIONS: dict[int, str] = {
+    1: "full_body_1", 2: "upper_lower_2", 3: "ppl_3",
+    4: "upper_lower_4", 5: "ppl_upper_5", 6: "ppl_6", 7: "ppl_7",
 }
 
 
@@ -553,7 +574,7 @@ def resolve_scheme(
     кто ходит 3 раза).
     Никогда не падает: число дней зажимается в диапазон 2–7 с предупреждением.
     """
-    sessions = max(2, min(7, int(weekly_sessions or 3)))
+    sessions = max(1, min(7, int(weekly_sessions or 3)))
     candidates = list(SPLIT_SCHEMES.get(sessions, ()))
     if not candidates:
         sessions = 6
@@ -571,7 +592,8 @@ def resolve_scheme(
                     return _clamp_scheme(scheme, sessions)
 
     if candidates:
-        return candidates[0]
+        default_code = DEFAULT_SPLIT_BY_SESSIONS.get(sessions)
+        return next((scheme for scheme in candidates if scheme.code == default_code), candidates[0])
 
     return _clamp_scheme(SPLIT_SCHEMES[6][0], sessions)
 

@@ -203,3 +203,7 @@ export async function regenerateDay(
 }
 
 export type { PlanPeriod }
+
+export async function deletePlan(planId: number): Promise<void> {
+  await api.delete(`/api/plans/${planId}`)
+}

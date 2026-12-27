@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import type { PlanPeriod } from '../api'
+import { Modal, Select } from './ui'
 
 interface Props {
   open: boolean
@@ -58,16 +59,13 @@ export function GeneratePlanModal({
   }
 
   return (
-    <div className="fixed inset-0 z-40 bg-black/50 flex items-center justify-center p-4">
-      <div className="bg-white rounded-xl shadow-xl max-w-lg w-full p-6">
-        <h2 className="text-xl font-bold mb-1">🪄 Сгенерировать план</h2>
-        <p className="text-sm text-gray-500 mb-4">Клиент: {clientName}</p>
+    <Modal open={open} title="Сгенерировать план" description={`Клиент: ${clientName}`} onClose={onCancel}>
 
         <div className="mb-4">
           <label className="block text-sm font-medium text-gray-700 mb-2">
             Период
           </label>
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
             {(['single', 'week', 'month'] as PlanPeriod[]).map((p) => (
               <button
                 key={p}
@@ -91,20 +89,17 @@ export function GeneratePlanModal({
         {period === 'single' && (
           <>
             <div className="mb-4">
-              <label className="block text-sm font-medium text-gray-700 mb-2">
-                Фокус
-              </label>
-              <select
+              <Select
+                label="Фокус"
                 value={focus}
                 onChange={(e) => setFocus(e.target.value)}
-                className="w-full px-3 py-2 border rounded-lg"
               >
                 {FOCUS_OPTIONS.map((o) => (
                   <option key={o.value} value={o.value}>
                     {o.label}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
             <div className="mb-4">
               <label className="block text-sm font-medium text-gray-700 mb-2">
@@ -179,7 +174,6 @@ export function GeneratePlanModal({
             {isLoading ? 'Запуск...' : 'Сгенерировать'}
           </button>
         </div>
-      </div>
-    </div>
+    </Modal>
   )
 }

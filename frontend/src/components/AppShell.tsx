@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { Link } from 'react-router-dom'
 import { Avatar } from './ui/avatar/Avatar'
 import { Badge } from './ui/badge/Badge'
 import { Text } from './ui/text/Text'
@@ -26,10 +27,10 @@ const roleLabels: Record<AppShellProps['role'], string> = {
 /** Каркас дашборда: шапка с брендом, пользователем и выходом + контент. */
 export function AppShell({ title, subtitle, role, userName, onLogout, actions, children }: AppShellProps) {
   return (
-    <div className="surface-gradient min-h-screen bg-background">
+    <div className="surface-gradient min-h-screen min-w-0 bg-background [overflow-wrap:anywhere]">
       <header className="sticky top-0 z-30 border-b border-border/70 bg-surface/80 backdrop-blur-xl">
-        <div className="mx-auto flex max-w-7xl items-center gap-4 px-4 py-3 sm:px-6">
-          <a href="/dashboard" className="flex items-center gap-2.5 no-underline">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-2 px-4 py-3 sm:gap-4 sm:px-6">
+          <Link to="/dashboard" className="flex shrink-0 items-center gap-2.5 no-underline">
             <span className="grid h-9 w-9 place-items-center rounded-lg bg-primary text-primary-foreground shadow-xs">
               <BrandMark />
             </span>
@@ -37,9 +38,9 @@ export function AppShell({ title, subtitle, role, userName, onLogout, actions, c
               <span className="font-display text-base font-extrabold text-foreground">Fitness AI</span>
               <Text variant="caption">платформа тренера</Text>
             </span>
-          </a>
+          </Link>
 
-          <div className="ml-auto flex items-center gap-2 sm:gap-3">
+          <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2 sm:gap-3">
             {actions}
             <div className="hidden items-center gap-2 rounded-full border border-border bg-surface py-1 pl-1 pr-3 sm:flex">
               <Avatar name={userName} size="sm" />
@@ -59,7 +60,7 @@ export function AppShell({ title, subtitle, role, userName, onLogout, actions, c
         </div>
       </header>
 
-      <div className="mx-auto max-w-7xl px-4 pb-16 pt-6 sm:px-6">
+      <main className="mx-auto w-full min-w-0 max-w-7xl px-4 pb-16 pt-6 sm:px-6">
         <div className="mb-6 flex flex-col gap-1">
           <Text as="h1" variant="display-md" className="sm:text-3xl">
             {title}
@@ -67,7 +68,7 @@ export function AppShell({ title, subtitle, role, userName, onLogout, actions, c
           {subtitle ? <Text variant="body-sm" className="max-w-2xl">{subtitle}</Text> : null}
         </div>
         {children}
-      </div>
+      </main>
     </div>
   )
 }

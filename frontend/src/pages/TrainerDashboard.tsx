@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   checkTaskStatus,
@@ -39,6 +39,11 @@ import {
 import { levelLabel, muscleLabel } from '../lib/content'
 import { groupPlansByMesocycle } from '../lib/plan'
 import { MesocycleGroup } from '../components/MesocycleGroup'
+import { TrainingInsights } from '../components/TrainingInsights'
+import { TrainerTemplates } from '../components/TrainerTemplates'
+import { TrainerQualitySummary } from '../components/TrainerQualitySummary'
+import { PlanPreviewModal } from '../components/PlanPreviewModal'
+import { deletePlan } from '../api/plans'
 
 const EXERCISES_PAGE_SIZE = 60
 
@@ -57,7 +62,7 @@ export default function TrainerDashboard() {
   const [user] = useState(() => getCurrentUser())
   const [toasts, toast] = useToast()
 
-  const [tab, setTab] = useState<'clients' | 'exercises'>('clients')
+  const [tab, setTab] = useState<'clients' | 'exercises' | 'templates' | 'insights'>('clients')
   const [clients, setClients] = useState<Client[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [search, setSearch] = useState('')
@@ -65,6 +70,10 @@ export default function TrainerDashboard() {
   const [expandedClient, setExpandedClient] = useState<number | null>(null)
   const [plans, setPlans] = useState<PlanSummary[]>([])
   const [plansLoading, setPlansLoading] = useState(false)
+  const [previewIds, setPreviewIds] = useState<number[] | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<PlanSummary | null>(null)
+  const [deletingPlan, setDeletingPlan] = useState(false)
+  const closePreview = useCallback(() => setPreviewIds(null), [])
 
   const [generateFor, setGenerateFor] = useState<Client | null>(null)
   const [generatingClientId, setGeneratingClientId] = useState<number | null>(null)
@@ -75,8 +84,9 @@ export default function TrainerDashboard() {
   const [exerciseQuery, setExerciseQuery] = useState('')
   const [hasMoreExercises, setHasMoreExercises] = useState(false)
 
-  const handleLogout = () => {
-    logout()
+  const handleLogout = async () => {
+    // Сервер отзывает refresh-сессию; переход — после ответа.
+    await logout()
     navigate('/', { replace: true })
   }
 
@@ -161,6 +171,22 @@ export default function TrainerDashboard() {
     }
   }
 
+  const removePlan = async () => {
+    if (!deleteTarget || deletingPlan) return
+    setDeletingPlan(true)
+    try {
+      await deletePlan(deleteTarget.id)
+      setPlans((current) => current.filter((plan) => plan.id !== deleteTarget.id))
+      setDeleteTarget(null)
+      toast.success('План удалён')
+    } catch (error) {
+      const detail = (error as { response?: { data?: { detail?: string } } }).response?.data?.detail
+      toast.error(typeof detail === 'string' ? detail : 'Не удалось удалить план')
+    } finally {
+      setDeletingPlan(false)
+    }
+  }
+
   const startGeneration = async (payload: {
     period: PlanPeriod
     focus?: string
@@ -190,7 +216,17 @@ export default function TrainerDashboard() {
             setGeneratingClientId(null)
             const count = status.plan_ids?.length ?? 1
             toast.success(count > 1 ? `Готово: ${count} недели плана` : 'План успешно создан')
-            if (expandedClient === client.id) await openPlans(client.id)
+            const ids = status.plan_ids?.length ? status.plan_ids : status.plan_id ? [status.plan_id] : []
+            if (ids.length) setPreviewIds(ids)
+            setExpandedClient(client.id)
+            setPlansLoading(true)
+            try {
+              setPlans(await getPlansForClient(client.id))
+            } catch {
+              toast.error('Не удалось обновить список планов')
+            } finally {
+              setPlansLoading(false)
+            }
           } else if (status.status === 'failed') {
             window.clearInterval(timer)
             setGeneratingClientId(null)
@@ -248,6 +284,29 @@ export default function TrainerDashboard() {
         }
       >
         <ToastStack messages={toasts} onDismiss={toast.dismiss} />
+        {previewIds && (
+          <PlanPreviewModal
+            key={previewIds.join(',')}
+            planIds={previewIds}
+            onClose={closePreview}
+            onEdit={(id) => {
+              closePreview()
+              navigate(`/dashboard/trainer/plans/${id}`)
+            }}
+          />
+        )}
+        {deleteTarget && (
+          <Modal
+            open
+            title="Удалить план?"
+            description={`План #${deleteTarget.id} будет удалён без возможности восстановления.`}
+            onClose={() => { if (!deletingPlan) setDeleteTarget(null) }}
+            footer={<>
+              <Button variant="outline" disabled={deletingPlan} onClick={() => setDeleteTarget(null)}>Отмена</Button>
+              <Button variant="danger" loading={deletingPlan} onClick={() => void removePlan()}>Удалить</Button>
+            </>}
+          />
+        )}
 
         <div className="mb-6 grid gap-3 sm:grid-cols-3">
           <StatCard icon={<IconUsers size={18} />} label="Клиенты" value={clients.length} />
@@ -255,17 +314,24 @@ export default function TrainerDashboard() {
           <StatCard icon={<IconTrending size={18} />} label="Готовы к планированию" value={activeClients} />
         </div>
 
+        <details className="mb-4 rounded-xl border border-border bg-surface p-4">
+          <summary className="cursor-pointer font-semibold">Оценки качества планов</summary>
+          <div className="mt-3"><TrainerQualitySummary /></div>
+        </details>
+
         <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center">
           <Tabs
             aria-label="Разделы кабинета"
             value={tab}
-            onValueChange={(value) => setTab(value as 'clients' | 'exercises')}
+            onValueChange={(value) => setTab(value as 'clients' | 'exercises' | 'templates' | 'insights')}
             items={[
               { id: 'clients', label: 'Клиенты', icon: <IconUsers size={15} /> },
               { id: 'exercises', label: 'Библиотека', icon: <IconDumbbell size={15} /> },
+              { id: 'templates', label: 'Шаблоны' },
+              { id: 'insights', label: 'Прогресс' },
             ]}
           />
-          <div className="sm:ml-auto sm:w-72">
+          {(tab === 'clients' || tab === 'exercises') && <div className="sm:ml-auto sm:w-72">
             <Input
               aria-label={tab === 'clients' ? 'Поиск клиента' : 'Поиск упражнения'}
               placeholder={tab === 'clients' ? 'Поиск клиента…' : 'Поиск упражнения…'}
@@ -275,9 +341,11 @@ export default function TrainerDashboard() {
                 tab === 'clients' ? setSearch(event.target.value) : setExerciseQuery(event.target.value)
               }
             />
-          </div>
+          </div>}
         </div>
 
+        {tab === 'templates' && <TrainerTemplates clients={clients} onOpenPlan={(id) => navigate(`/dashboard/trainer/plans/${id}`)} />}
+        {tab === 'insights' && <TrainerInsights clients={clients} />}
         {tab === 'clients' ? (
           isLoading ? (
             <Spinner label="Загружаем клиентов…" />
@@ -354,6 +422,7 @@ export default function TrainerDashboard() {
                               key={group.mesocycleId ?? `single-${idx}`}
                               weeks={group.weeks}
                               onOpen={(plan) => navigate(`/dashboard/trainer/plans/${plan.id}`)}
+                              onDelete={setDeleteTarget}
                             />
                           ))}
                         </div>
@@ -364,7 +433,7 @@ export default function TrainerDashboard() {
               ))}
             </div>
           )
-        ) : (
+        ) : tab === 'exercises' ? (
           <section className="space-y-4">
             {exercisesLoading && exercises.length === 0 ? (
               <Spinner label="Загружаем каталог…" />
@@ -433,7 +502,7 @@ export default function TrainerDashboard() {
               </>
             )}
           </section>
-        )}
+        ) : null}
       </AppShell>
 
       <GeneratePlanDialog client={generateFor} onClose={() => setGenerateFor(null)} onSubmit={startGeneration} />
@@ -443,9 +512,9 @@ export default function TrainerDashboard() {
 
 function StatCard({ icon, label, value }: { icon: React.ReactNode; label: string; value: number }) {
   return (
-    <Card className="flex items-center gap-3 p-4">
+    <Card className="flex min-w-0 items-center gap-3 p-3 sm:p-4">
       <span className="grid h-10 w-10 place-items-center rounded-lg bg-primary-soft text-primary">{icon}</span>
-      <div>
+      <div className="min-w-0">
         <Text variant="caption" className="uppercase tracking-wide">
           {label}
         </Text>
@@ -515,7 +584,7 @@ function GeneratePlanDialog({
           <Text variant="caption" className="mb-2 block uppercase tracking-wide">
             Формат
           </Text>
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
             {(
               [
                 { id: 'single', label: 'Тренировка', hint: '1 день' },
@@ -603,5 +672,20 @@ function GeneratePlanDialog({
         )}
       </div>
     </Modal>
+  )
+}
+
+function TrainerInsights({ clients }: { clients: Client[] }) {
+  const [clientId, setClientId] = useState('')
+  return (
+    <div className="space-y-4">
+      <label className="flex flex-col gap-1 text-sm">Клиент
+        <Select aria-label="Клиент" value={clientId} onChange={(event) => setClientId(event.target.value)}>
+          <option value="">Выберите клиента</option>
+          {clients.map((client) => <option key={client.id} value={client.id}>{client.full_name}</option>)}
+        </Select>
+      </label>
+      {clientId && <TrainingInsights clientId={Number(clientId)} />}
+    </div>
   )
 }
