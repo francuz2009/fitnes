@@ -137,8 +137,8 @@ export default function AuthPage() {
   const isSent = mode === 'sent'
 
   return (
-    <div className="surface-gradient flex min-h-screen items-center justify-center bg-background px-4 py-10">
-      <div className="grid w-full max-w-5xl overflow-hidden rounded-2xl border border-border bg-surface shadow-xl lg:grid-cols-[1.1fr_1fr]">
+    <div className="surface-gradient flex min-h-[100dvh] items-center justify-center bg-background px-3 py-5 sm:px-6 sm:py-10">
+      <div className="grid w-full min-w-0 max-w-5xl overflow-hidden rounded-2xl border border-border bg-surface shadow-xl lg:grid-cols-[1.1fr_1fr]">
         <aside className="relative hidden flex-col justify-between gap-8 bg-gradient-to-br from-emerald-600 via-teal-700 to-slate-800 p-10 text-white lg:flex">
           <div>
             <BrandLogo />
@@ -169,20 +169,20 @@ export default function AuthPage() {
           </ul>
         </aside>
 
-        <section className="p-6 sm:p-10">
+        <section className="min-w-0 p-4 sm:p-8 lg:p-10">
           <div className="mb-8 flex lg:hidden">
             <BrandLogo dark />
           </div>
 
           {!isSent ? (
-            <div className="mb-6 inline-flex rounded-xl bg-muted p-1">
+            <div role="group" aria-label="Выбор формы" className="mb-6 grid grid-cols-2 rounded-xl bg-muted p-1">
               {(['login', 'register'] as const).map((item) => (
                 <button
                   key={item}
                   type="button"
                   onClick={() => switchMode(item)}
                   aria-pressed={mode === item}
-                  className={`rounded-lg px-4 py-1.5 text-sm font-semibold transition ${
+                  className={`min-h-[44px] rounded-lg px-2 py-2 text-sm font-semibold transition ${
                     mode === item
                       ? 'bg-surface text-foreground shadow-xs'
                       : 'text-muted-foreground hover:text-foreground'
@@ -233,7 +233,7 @@ export default function AuthPage() {
               </Button>
             </div>
           ) : (
-            <form onSubmit={submit} className="mt-6 space-y-5">
+            <form onSubmit={submit} className="mt-6 space-y-4 sm:space-y-5">
               {isRegister ? (
                 <>
                   <Input
@@ -261,6 +261,11 @@ export default function AuthPage() {
                       </option>
                     ))}
                   </Select>
+                  {trainers.length > 0 ? (
+                    <p className="text-xs text-muted-foreground">
+                      Выберите тренера, который будет проверять ваши планы.
+                    </p>
+                  ) : null}
                   {trainers.length === 0 ? (
                     <Text variant="caption">
                       Список тренеров пуст — попросите администратора пригласить тренера.
@@ -274,7 +279,7 @@ export default function AuthPage() {
                 type="email"
                 value={email}
                 onChange={(event) => setEmail(event.target.value)}
-                placeholder="trainer@example.com"
+                placeholder="name@example.com"
                 autoComplete="email"
                 required
                 icon={<IconMail size={18} />}

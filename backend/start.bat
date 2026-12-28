@@ -1,4 +1,5 @@
 @echo off
+cd /d "%~dp0"
 chcp 65001 >nul
 echo ==========================================
 echo   Запуск Fitness AI Backend + Ollama
@@ -24,6 +25,6 @@ echo [*] Документация API: http://localhost:8000/docs
 echo [*] База данных: localhost:5432/fitness_app
 echo ==========================================
 
-python -m uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+python -m uvicorn app.main:app --reload --reload-dir app --host 0.0.0.0 --port 8000
 
 pause

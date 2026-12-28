@@ -31,17 +31,63 @@ function initializeSession() {
   })
 }
 
-function SessionExpiryRedirect({ expired, onHandled }: { expired: boolean; onHandled: () => void }) {
+function ClientSessionRecovery({ onRecovered }: { onRecovered: () => void }) {
+  const location = useLocation()
+  const navigate = useNavigate()
+  const [message, setMessage] = useState('')
+  const [loading, setLoading] = useState(false)
+  const from = location.pathname + location.search + location.hash
+
+  const retry = async () => {
+    setLoading(true)
+    setMessage('')
+    try {
+      const user = await restoreSession()
+      if (user) onRecovered()
+      else setMessage('Сессия завершена. Войдите снова, чтобы продолжить.')
+    } catch {
+      setMessage('Сервер недоступен. Попробуйте ещё раз.')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  return (
+    <main className="flex min-h-screen flex-col items-center justify-center gap-4 p-4 text-center">
+      <h1 className="text-xl font-semibold">Восстановление страницы</h1>
+      <p>{message || 'Не удалось восстановить сессию. Повторите попытку или войдите снова.'}</p>
+      <div className="flex flex-wrap justify-center gap-3">
+        <button type="button" disabled={loading} onClick={() => void retry()}
+          className="rounded-lg bg-primary px-4 py-2 text-primary-foreground disabled:opacity-60">
+          {loading ? 'Проверка...' : 'Повторить'}
+        </button>
+        <button type="button" onClick={() => navigate('/', { replace: true, state: { from } })}
+          className="rounded-lg border border-border px-4 py-2">
+          Войти
+        </button>
+      </div>
+    </main>
+  )
+}
+
+function SessionExpiryRedirect({ expired, onHandled, children }: {
+  expired: boolean
+  onHandled: () => void
+  children: ReactNode
+}) {
   const location = useLocation()
   const navigate = useNavigate()
   useEffect(() => {
-    if (!expired) return
+    if (!expired || location.pathname.startsWith('/dashboard/client')) return
     if (location.pathname.startsWith('/dashboard')) {
       navigate('/', { replace: true, state: { from: location.pathname + location.search + location.hash } })
     }
     onHandled()
   }, [expired, location, navigate, onHandled])
-  return null
+  if (expired && location.pathname.startsWith('/dashboard/client')) {
+    return <ClientSessionRecovery onRecovered={onHandled} />
+  }
+  return children
 }
 
 function ProtectedRoute({
@@ -53,6 +99,10 @@ function ProtectedRoute({
 }) {
   const user = getCurrentUser()
   const location = useLocation()
+  const [, refreshRoute] = useState(0)
+  if (!user && allowedRoles.length === 1 && allowedRoles[0] === 'client') {
+    return <ClientSessionRecovery onRecovered={() => refreshRoute((value) => value + 1)} />
+  }
   if (!user) return <Navigate to="/" replace state={{ from: location.pathname + location.search + location.hash }} />
   if (!allowedRoles.includes(user.role)) return <Navigate to="/" replace />
   return <>{children}</>
@@ -115,7 +165,7 @@ export default function App() {
 
   return (
     <Router>
-      <SessionExpiryRedirect expired={sessionExpired} onHandled={() => setSessionExpired(false)} />
+      <SessionExpiryRedirect expired={sessionExpired} onHandled={() => setSessionExpired(false)}>
       <Suspense fallback={<PageFallback />}>
         <Routes>
           <Route path="/" element={<AuthPage />} />
@@ -167,6 +217,7 @@ export default function App() {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </Suspense>
+      </SessionExpiryRedirect>
     </Router>
   )
 }

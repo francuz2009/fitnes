@@ -11,6 +11,7 @@ import {
 } from '../api'
 import type { Client, Exercise, PlanPeriod, PlanSummary } from '../api'
 import { AppShell } from '../components/AppShell'
+import { trainingGoalLabels } from '../api/clientProfile'
 import { ToastStack } from '../components/Toast'
 import { useToast } from '../components/useToast'
 import {
@@ -65,11 +66,16 @@ export default function TrainerDashboard() {
   const [tab, setTab] = useState<'clients' | 'exercises' | 'templates' | 'insights'>('clients')
   const [clients, setClients] = useState<Client[]>([])
   const [isLoading, setIsLoading] = useState(true)
+  const [clientsLoadFailed, setClientsLoadFailed] = useState(false)
   const [search, setSearch] = useState('')
 
   const [expandedClient, setExpandedClient] = useState<number | null>(null)
   const [plans, setPlans] = useState<PlanSummary[]>([])
   const [plansLoading, setPlansLoading] = useState(false)
+  const [summaryVersion, setSummaryVersion] = useState(0)
+  const [planSummary, setPlanSummary] = useState<{
+    clients: Client[]; version: number; pending: number | null; approvedClients: number | null
+  } | null>(null)
   const [previewIds, setPreviewIds] = useState<number[] | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<PlanSummary | null>(null)
   const [deletingPlan, setDeletingPlan] = useState(false)
@@ -100,7 +106,12 @@ export default function TrainerDashboard() {
       .then((list) => {
         if (!cancelled) setClients(list)
       })
-      .catch(() => toast.error('Не удалось загрузить клиентов'))
+      .catch(() => {
+        if (!cancelled) {
+          setClientsLoadFailed(true)
+          toast.error('Не удалось загрузить клиентов')
+        }
+      })
       .finally(() => {
         if (!cancelled) setIsLoading(false)
       })
@@ -153,7 +164,35 @@ export default function TrainerDashboard() {
     )
   }, [exercises, exerciseQuery])
 
-  const activeClients = clients.filter((client) => client.weekly_sessions).length
+  useEffect(() => {
+    if (isLoading || clientsLoadFailed) return
+    let cancelled = false
+    let next = 0
+    let pending = 0
+    let approvedClients = 0
+    let failed = false
+    const worker = async () => {
+      while (!cancelled && next < clients.length) {
+        const client = clients[next++]
+        try {
+          const clientPlans = await getPlansForClient(client.id)
+          pending += clientPlans.filter((plan) => plan.status !== 'approved').length
+          if (clientPlans.some((plan) => plan.status === 'approved')) approvedClients += 1
+        } catch {
+          failed = true
+        }
+      }
+    }
+    void Promise.all(Array.from({ length: Math.min(4, clients.length) }, worker)).then(() => {
+      if (!cancelled) setPlanSummary({
+        clients, version: summaryVersion,
+        pending: failed ? null : pending, approvedClients: failed ? null : approvedClients,
+      })
+    })
+    return () => { cancelled = true }
+  }, [clients, clientsLoadFailed, isLoading, summaryVersion])
+
+  const summary = planSummary?.clients === clients && planSummary.version === summaryVersion ? planSummary : null
 
   const openPlans = async (clientId: number) => {
     if (expandedClient === clientId) {
@@ -177,6 +216,7 @@ export default function TrainerDashboard() {
     try {
       await deletePlan(deleteTarget.id)
       setPlans((current) => current.filter((plan) => plan.id !== deleteTarget.id))
+      setSummaryVersion((version) => version + 1)
       setDeleteTarget(null)
       toast.success('План удалён')
     } catch (error) {
@@ -214,6 +254,7 @@ export default function TrainerDashboard() {
           if (status.status === 'completed') {
             window.clearInterval(timer)
             setGeneratingClientId(null)
+            setSummaryVersion((version) => version + 1)
             const count = status.plan_ids?.length ?? 1
             toast.success(count > 1 ? `Готово: ${count} недели плана` : 'План успешно создан')
             const ids = status.plan_ids?.length ? status.plan_ids : status.plan_id ? [status.plan_id] : []
@@ -310,8 +351,8 @@ export default function TrainerDashboard() {
 
         <div className="mb-6 grid gap-3 sm:grid-cols-3">
           <StatCard icon={<IconUsers size={18} />} label="Клиенты" value={clients.length} />
-          <StatCard icon={<IconCalendar size={18} />} label="С активной программой" value={activeClients} />
-          <StatCard icon={<IconTrending size={18} />} label="Готовы к планированию" value={activeClients} />
+          <StatCard icon={<IconCalendar size={18} />} label="С утверждёнными планами" value={summary?.approvedClients ?? '—'} />
+          <StatCard icon={<IconTrending size={18} />} label="Планы на проверку" value={summary?.pending ?? '—'} />
         </div>
 
         <details className="mb-4 rounded-xl border border-border bg-surface p-4">
@@ -319,8 +360,9 @@ export default function TrainerDashboard() {
           <div className="mt-3"><TrainerQualitySummary /></div>
         </details>
 
-        <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center">
+        <div className="mb-4 flex min-w-0 flex-col gap-3 lg:flex-row lg:items-center">
           <Tabs
+            className="grid w-full grid-cols-2 gap-1 sm:inline-flex sm:w-auto [&>button]:min-h-11 [&>button]:justify-center [&>button]:px-2 sm:[&>button]:px-4"
             aria-label="Разделы кабинета"
             value={tab}
             onValueChange={(value) => setTab(value as 'clients' | 'exercises' | 'templates' | 'insights')}
@@ -331,7 +373,7 @@ export default function TrainerDashboard() {
               { id: 'insights', label: 'Прогресс' },
             ]}
           />
-          {(tab === 'clients' || tab === 'exercises') && <div className="sm:ml-auto sm:w-72">
+          {(tab === 'clients' || tab === 'exercises') && <div className="min-w-0 lg:ml-auto lg:w-72">
             <Input
               aria-label={tab === 'clients' ? 'Поиск клиента' : 'Поиск упражнения'}
               placeholder={tab === 'clients' ? 'Поиск клиента…' : 'Поиск упражнения…'}
@@ -355,10 +397,10 @@ export default function TrainerDashboard() {
               description="Когда клиент зарегистрируется и выберет вас тренером, он появится здесь."
             />
           ) : (
-            <div className="grid gap-4 lg:grid-cols-2">
+            <div className="grid items-start gap-4 [grid-template-columns:repeat(auto-fill,minmax(min(100%,21rem),1fr))]">
               {filteredClients.map((client) => (
-                <Card key={client.id} className="overflow-hidden">
-                  <div className="flex items-start gap-3 p-5">
+                <Card key={client.id} className="w-full min-w-0 max-w-lg overflow-hidden">
+                  <div className="flex items-start gap-3 p-4 sm:p-5">
                     <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-primary-soft text-sm font-bold text-primary">
                       {client.full_name
                         .split(' ')
@@ -379,18 +421,23 @@ export default function TrainerDashboard() {
                           {client.fitness_level ? levelLabel(client.fitness_level) : 'Уровень не указан'}
                         </Badge>
                         <Badge tone="neutral">{client.weekly_sessions ?? '—'} трен./нед.</Badge>
+                        {client.age ? <Badge tone="neutral">{client.age} лет</Badge> : null}
+                        {client.training_goal ? <Badge tone="outline">{trainingGoalLabels[client.training_goal]}</Badge> : null}
                         {(client.extracted_limitations?.length ?? 0) > 0 ? (
                           <Badge tone="warning">{client.extracted_limitations?.length} огранич.</Badge>
                         ) : null}
                       </div>
+                      {client.additional_sport ? (
+                        <Text variant="caption" className="mt-2">Дополнительный спорт: {client.additional_sport}</Text>
+                      ) : null}
                     </div>
                   </div>
 
-                  <div className="flex gap-2 border-t border-border/60 px-5 py-3">
+                  <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-2 border-t border-border/60 px-4 py-3 sm:px-5">
                     <Button
                       variant="outline"
                       size="sm"
-                      className="flex-1"
+                      className="min-h-11 w-full min-w-0"
                       leadingIcon={<IconClipboard size={14} />}
                       onClick={() => openPlans(client.id)}
                     >
@@ -398,7 +445,7 @@ export default function TrainerDashboard() {
                     </Button>
                     <Button
                       size="sm"
-                      className="flex-1"
+                      className="min-h-11 w-full min-w-0"
                       leadingIcon={<IconSparkles size={14} />}
                       loading={generatingClientId === client.id}
                       onClick={() => setGenerateFor(client)}
@@ -510,7 +557,7 @@ export default function TrainerDashboard() {
   )
 }
 
-function StatCard({ icon, label, value }: { icon: React.ReactNode; label: string; value: number }) {
+function StatCard({ icon, label, value }: { icon: React.ReactNode; label: string; value: number | string }) {
   return (
     <Card className="flex min-w-0 items-center gap-3 p-3 sm:p-4">
       <span className="grid h-10 w-10 place-items-center rounded-lg bg-primary-soft text-primary">{icon}</span>

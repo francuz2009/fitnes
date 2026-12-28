@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { Link } from 'react-router-dom'
 import { Text } from './ui'
 
 export interface AuthLayoutProps {
@@ -13,9 +14,9 @@ export interface AuthLayoutProps {
  */
 export function AuthLayout({ title, description, children }: AuthLayoutProps) {
   return (
-    <div className="surface-gradient flex min-h-screen items-center justify-center bg-background px-4 py-10">
-      <div className="w-full max-w-md rounded-2xl border border-border bg-surface p-6 shadow-xl sm:p-8">
-        <div className="mb-6 flex items-center gap-2.5">
+    <div className="surface-gradient flex min-h-[100dvh] items-center justify-center bg-background px-3 py-5 sm:px-6 sm:py-10">
+      <div className="w-full min-w-0 max-w-md rounded-2xl border border-border bg-surface p-4 shadow-xl sm:p-8">
+        <Link to="/" className="mb-6 inline-flex items-center gap-2.5 no-underline" aria-label="Fitness AI — главная">
           <span className="grid h-9 w-9 place-items-center rounded-lg bg-primary text-primary-foreground shadow-xs">
             <svg
               width="20"
@@ -33,7 +34,7 @@ export function AuthLayout({ title, description, children }: AuthLayoutProps) {
           <Text as="span" variant="display-sm" className="text-lg">
             Fitness AI
           </Text>
-        </div>
+        </Link>
 
         <Text as="h1" variant="display-sm" className="text-xl">
           {title}

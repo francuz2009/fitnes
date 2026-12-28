@@ -24,6 +24,8 @@ from pydantic import BaseModel, Field
 from app.core.config import settings
 from app.database import SessionLocal
 from app.models import Exercise, ExerciseMedia
+from app.services.exercise_descriptions_v1 import enrich_description
+from app.services.exercise_movement_patterns_v1 import can_backfill, infer_pattern
 from app.services.name_normalizer import normalize_exercise_name
 from app.services.split_templates import muscle_groups_from_exercise
 
@@ -121,10 +123,12 @@ def build_record(raw: dict) -> dict:
     groups = muscle_groups_from_exercise(primary, secondary)
     return {
         "name": name_ru[:200],
-        "description": " ".join(raw.get("instructions") or []) or None,
+        "description": enrich_description(
+            " ".join(raw.get("instructions") or []) or None, name_ru, raw.get("name"),
+        ),
         "primary_muscles": primary,
         "equipment": [raw["equipment"]] if raw.get("equipment") else [],
-        "movement_pattern": raw.get("mechanic") or raw.get("force"),
+        "movement_pattern": infer_pattern(name_ru, raw.get("name")),
         "difficulty_level": LEVEL_MAP.get(raw.get("level"), "intermediate"),
         "contraindications": [],
         "is_canonical": True,
@@ -148,9 +152,15 @@ def upsert(db, record: dict, images: list[str]) -> str:
             .first()
         )
     if existing:
-        for field in ("name", "description", "primary_muscles", "equipment",
-                      "movement_pattern", "difficulty_level", "variant_context"):
+        source = (existing.variant_context or {}).get("source")
+        if can_backfill(existing.movement_pattern, source) and record["movement_pattern"]:
+            existing.movement_pattern = record["movement_pattern"]
+        for field in ("name", "primary_muscles", "equipment",
+                      "difficulty_level", "variant_context"):
             setattr(existing, field, record[field])
+        existing.description = enrich_description(
+            existing.description or record["description"], record["name"], original,
+        )
         exercise = existing
         outcome = "updated"
     else:

@@ -154,60 +154,6 @@ def fine_role_key(exercise: dict) -> tuple[str, str]:
     return group, pattern
 
 
-def slot_match_score(exercise: dict, slot) -> int:
-    """
-    Насколько упражнение подходит слоту программы (0 — не подходит).
-
-    Слот — `ProgramSlot` из `slot_catalog.py`: группа, паттерн, ключевые слова,
-    инвентарь. Сравнение идёт по названию, английскому оригиналу и паттерну,
-    поэтому «Тяга горизонтального блока сидя» находится как
-    «Горизонтальная тяга на блоке».
-    """
-    groups = [str(g).lower() for g in (exercise.get("muscle_groups") or [])]
-    if slot.group not in groups:
-        return 0
-    text = " ".join(
-        [
-            str(exercise.get("name") or "").lower(),
-            str(exercise.get("original_name_en") or "").lower(),
-        ]
-    )
-    equipment = [str(e).lower() for e in (exercise.get("equipment") or [])]
-    score = 1  # группа совпала
-    pattern_ok = (
-        bool(slot.pattern)
-        and str(exercise.get("movement_pattern") or "").lower() == slot.pattern
-    )
-    if pattern_ok:
-        score += 4
-    elif slot.pattern and not slot.keywords:
-        # Если паттерн обязателен и слова нет — это другое движение.
-        return 0
-    if slot.keywords:
-        hits = sum(1 for kw in slot.keywords if kw.lower() in text)
-        if hits == 0:
-            # Слова нет: принимаем только при точном паттерне (перевод мог
-            # не сохранить исходную формулировку).
-            if not pattern_ok:
-                return 0
-        else:
-            # Одно ключевое слово — это ещё не «нужное движение»:
-            # «Отжимания с концентрацией над головой» ≠ «жим гантелей сидя».
-            # Нужно минимум половина ключевых слов (но не больше 2).
-            required = 1 if len(slot.keywords) == 1 else 2
-            if hits < required and not pattern_ok:
-                return 0
-            score += 3 * hits
-    if slot.equipment:
-        if not any(eq in slot.equipment for eq in equipment):
-            # Инвентарь обязателен (жим гантелей ≠ жим штанги).
-            return 0
-        score += 2
-    # Приоритет точного совпадения: «жим гантелей сидя» важнее
-    # «жим гантелей сидя на коробке» и «жим одной рукой».
-    if len(text.strip()) and len(text.strip()) <= len(str(slot.label)) + 6:
-        score += 2
-    return score
 
 
 # Модификаторы названия: если есть в упражнении, но нет в слоте — это другое
@@ -228,26 +174,3 @@ _NEGATIVE_WORDS: tuple[str, ...] = (
     "пистолет", "pistol",
     "дефицит", "deficit",
 )
-
-
-def is_canonical_name(exercise: dict, slot) -> bool:
-    """
-    Каноничное название для слота: нет «модификаторов» (наклонная, лёжа,
-    смит, одной рукой, …), которых нет в названии самого слота.
-    При равенстве скора выбирается каноничное движение.
-    """
-    text = " ".join(
-    [
-        str(exercise.get("name") or "").lower(),
-        str(exercise.get("original_name_en") or "").lower(),
-    ]
-    )
-    slot_text = " ".join(
-        [
-            str(getattr(slot, "label", "") or "").lower(),
-            " ".join(str(word) for word in getattr(slot, "keywords", ())).lower(),
-        ]
-    )
-    return not any(
-        word in text and word not in slot_text for word in _NEGATIVE_WORDS
-    )

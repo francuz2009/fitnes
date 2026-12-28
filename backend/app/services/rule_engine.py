@@ -393,29 +393,6 @@ def _check_against_skeleton(
     """
     warnings: list[str] = []
     training_days = [d for d in draft.days if getattr(d, "exercises", None)]
-    # Целевая программа недели: набор слотов по дням (из slot_catalog).
-    from app.services.slot_catalog import program_for
-
-    program = program_for(len(training_days))
-    if program is not None:
-        for day in training_days:
-            slots = program.slots_for(day.day_of_week)
-            if not slots:
-                continue
-            expected = {slot.group for slot in slots}
-            covered: set[str] = set()
-            for ex in day.exercises:
-                ex_obj = ex_map.get(ex.exercise_variant_id)
-                if ex_obj is not None:
-                    covered.update(_groups_of_exercise(ex_obj))
-            missing = expected - covered
-            if missing:
-                warnings.append(
-                    f"День {day.day_of_week}: в программе ожидались группы "
-                    f"{', '.join(sorted(missing))} — не покрыты."
-                )
-        return warnings
-
     # Скелет недели: дни тренировок (в схеме Пн/Ср/Пт и т. п.), без «отдыха».
     skeleton_days = [day for day in days if getattr(day, "required_groups", ())]
     for index, day in enumerate(training_days):
