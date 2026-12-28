@@ -22,15 +22,16 @@
   --color-muted-foreground: 100 116 139;
 
   /* Бренд: фитнес-зелёный */
-  --color-primary: 5 150 105;
-  --color-primary-hover: 4 120 87;
+  --color-primary: 4 120 87;
+  --color-primary-hover: 6 95 70;
   --color-primary-soft: 236 253 245;
   --color-primary-foreground: 255 255 255;
+  --color-workout-end: 15 118 110;
 
   --color-danger: 225 29 72;
   --color-danger-soft: 255 241 242;
   --color-danger-foreground: 255 255 255;
-  --color-success: 5 150 105;
+  --color-success: 4 120 87;
   --color-success-soft: 236 253 245;
   --color-warning: 217 119 6;
   --color-warning-soft: 255 251 235;
@@ -83,7 +84,7 @@
   }
 
   :focus-visible {
-    outline: 2px solid var(--color-primary);
+    outline: 2px solid rgb(var(--color-primary));
     outline-offset: 2px;
   }
 
@@ -138,5 +139,12 @@
     background-image:
       radial-gradient(1200px 600px at 100% -10%, rgb(16 185 129 / 0.08), transparent 60%),
       radial-gradient(900px 500px at -10% 0%, rgb(14 165 233 / 0.08), transparent 55%);
+  }
+}
+
+@layer components {
+  .workout-heading {
+    background: linear-gradient(110deg, rgb(var(--color-primary)), rgb(var(--color-workout-end)));
+    color: rgb(var(--color-primary-foreground));
   }
 }

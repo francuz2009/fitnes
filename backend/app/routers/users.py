@@ -41,6 +41,8 @@ def update_user_profile(
     if "additional_sport" in update_data and update_data["additional_sport"] is None:
         current_user.additional_sport_intensity = None
         current_user.additional_sport_sessions = None
+    if previous_notes and "free_text_notes" in update_data and not update_data["free_text_notes"]:
+        current_user.extracted_limitations = []
 
     db.commit()
     db.refresh(current_user)
@@ -70,6 +72,8 @@ def update_user_profile(
             "id": current_user.id,
             "full_name": current_user.full_name,
             "age": current_user.age,
+            "sex": current_user.sex,
+            "training_goal": current_user.training_goal,
             "fitness_level": current_user.fitness_level,
             "weekly_sessions": current_user.weekly_sessions,
             "free_text_notes": current_user.free_text_notes,
@@ -93,6 +97,8 @@ def get_user_profile(
         "full_name": current_user.full_name,
         "role": current_user.role,
         "age": current_user.age,
+        "sex": current_user.sex,
+        "training_goal": current_user.training_goal,
         "fitness_level": current_user.fitness_level,
         "weekly_sessions": current_user.weekly_sessions,
         "free_text_notes": current_user.free_text_notes,

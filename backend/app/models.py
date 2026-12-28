@@ -66,6 +66,8 @@ class User(Base):
 
     # Поля профиля клиента (из ТЗ)
     age = Column(Integer, nullable=True)
+    sex = Column(String(16), nullable=True)
+    training_goal = Column(String(20), nullable=True)
     fitness_level = Column(SQLEnum(FitnessLevelEnum), nullable=True)
     weekly_sessions = Column(Integer, nullable=True)
     free_text_notes = Column(Text, nullable=True)

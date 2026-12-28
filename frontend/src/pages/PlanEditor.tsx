@@ -271,6 +271,18 @@ export default function PlanEditor() {
         ) : isLoading || !plan ? (
           <Spinner label="Загружаем план…" />
         ) : (
+          <>
+            <div className="sticky top-16 z-20 mb-4 flex flex-wrap items-center gap-2 rounded-xl border border-border bg-surface p-3 shadow-sm sm:top-20">
+              <span className="mr-auto text-sm font-semibold text-foreground">{status?.label}</span>
+              <Button href="#plan-checks" variant="outline" className="min-h-11">Проверки</Button>
+              <Button href="#plan-template" variant="outline" className="min-h-11">Шаблон</Button>
+              {isEditable && (
+                <Button className="min-h-11" leadingIcon={<IconCheck size={16} />}
+                  onClick={() => setShowApprove(true)} disabled={busy}>
+                  Утвердить план
+                </Button>
+              )}
+            </div>
           <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
             <div className="space-y-4">
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -280,6 +292,7 @@ export default function PlanEditor() {
                 <Metric label="Длительность" value={volume.minutes} suffix="мин" />
               </div>
 
+              <div id="plan-checks" className="scroll-mt-48">
               {warnings.length > 0 ? (
                 <Alert tone="warning" title={`Правила нашли ${warnings.length} замечаний`}>
                   <ul className="space-y-1">
@@ -297,6 +310,8 @@ export default function PlanEditor() {
                 </Alert>
               )}
 
+              </div>
+
               {trainingDays.map((day) => (
                 <DayCard
                   key={day.index}
@@ -310,28 +325,13 @@ export default function PlanEditor() {
                 />
               ))}
 
-              {isEditable ? (
-                <Button
-                  block
-                  size="lg"
-                  leadingIcon={<IconCheck size={16} />}
-                  onClick={() => setShowApprove(true)}
-                  disabled={busy}
-                >
-                  Утвердить план
-                </Button>
-              ) : (
+              {!isEditable && (
                 <div className="space-y-3">
                   <Alert tone="info" title="План утверждён">
                     Клиент видит эту версию. Для изменений создайте новый план.
                   </Alert>
-                  <Button
-                    block
-                    variant="outline"
-                    size="lg"
-                    leadingIcon={<IconSend size={16} />}
-                    onClick={() => setShowShare(true)}
-                  >
+                  <Button block variant="outline" size="lg" leadingIcon={<IconSend size={16} />}
+                    onClick={() => setShowShare(true)}>
                     Поделиться списком упражнений
                   </Button>
                 </div>
@@ -356,7 +356,9 @@ export default function PlanEditor() {
                 </Card>
               )}
               {plan && <PlanReviews planId={plan.id} />}
-              {plan && <SavePlanTemplate key={plan.id} planId={plan.id} canSaveMesocycle={Boolean(plan.mesocycle_id)} />}
+              <div id="plan-template" className="scroll-mt-48">
+                <SavePlanTemplate key={plan.id} planId={plan.id} canSaveMesocycle={Boolean(plan.mesocycle_id)} />
+              </div>
 
               <Card className="p-4">
                 <div className="mb-3">
@@ -434,6 +436,7 @@ export default function PlanEditor() {
               </Card>
             </aside>
           </div>
+          </>
         )}
       </AppShell>
 
@@ -546,7 +549,7 @@ function DayCard({
         className="flex w-full min-w-0 items-center gap-3 px-3 py-4 text-left transition hover:bg-muted/40 sm:px-5"
       >
         <span
-          className={`grid h-10 w-10 place-items-center rounded-lg bg-gradient-to-br ${accent} text-sm font-bold text-white`}
+          className={`grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-gradient-to-br ${accent} text-sm font-bold text-white`}
         >
           {WEEKDAYS[day.day_of_week - 1]}
         </span>
@@ -560,14 +563,14 @@ function DayCard({
         </span>
         <IconChevronDown
           size={18}
-          className={`text-muted-foreground transition ${open ? 'rotate-180' : ''}`}
+          className={`shrink-0 text-muted-foreground transition ${open ? 'rotate-180' : ''}`}
         />
       </button>
 
       {open ? (
         <>
           {editable ? (
-            <div className="flex justify-end border-t border-border/60 bg-muted/30 px-5 py-2">
+            <div className="flex justify-end border-t border-border/60 bg-muted/30 px-3 py-2 sm:px-5">
               <Button
                 variant="ghost"
                 size="sm"
@@ -585,7 +588,7 @@ function DayCard({
               const rir = parseRir(exercise.intensity_note)
               const tempo = parseTempo(exercise.intensity_note)
               return (
-                <div key={`${exercise.exercise_variant_id}-${index}`} className="flex items-start gap-3 px-5 py-3">
+                <div key={`${exercise.exercise_variant_id}-${index}`} className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-2 px-3 py-3 sm:flex sm:gap-3 sm:px-5">
                   <span className="mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-md bg-muted text-xs font-bold text-muted-foreground">
                     {index + 1}
                   </span>
@@ -609,7 +612,7 @@ function DayCard({
                     ) : null}
                   </div>
                   {editable ? (
-                    <div className="flex shrink-0 gap-1">
+                    <div className="col-start-2 flex shrink-0 flex-wrap gap-1 sm:ml-auto">
                       <IconButton label="Изменить" onClick={() => onEdit(index)}>
                         <IconEdit size={15} />
                       </IconButton>
@@ -625,7 +628,7 @@ function DayCard({
               )
             })}
             {editable ? (
-              <div className="px-5 py-3">
+              <div className="px-3 py-3 sm:px-5">
                 <Button variant="outline" size="sm" block onClick={onAdd}>
                   Добавить упражнение
                 </Button>
@@ -655,7 +658,7 @@ function IconButton({
       title={label}
       aria-label={label}
       onClick={onClick}
-      className={`rounded-md p-1.5 transition ${
+      className={`grid h-10 w-10 place-items-center rounded-md transition ${
         danger
           ? 'text-muted-foreground hover:bg-danger-soft hover:text-danger'
           : 'text-muted-foreground hover:bg-muted hover:text-foreground'

@@ -10,6 +10,7 @@ import {
 } from '../api'
 import type { PlanComment, PlanFull, PlanSummary, PlannedExercise, TrainingDay } from '../api'
 import { AppShell } from '../components/AppShell'
+import { ClientTrainingProfile } from '../components/ClientTrainingProfile'
 import { ToastStack } from '../components/Toast'
 import { useToast } from '../components/useToast'
 import { Badge, Button, Card, Progress, Text, Textarea } from '../components/ui'
@@ -32,12 +33,28 @@ import {
 import { groupPlansByMesocycle } from '../lib/plan'
 import { WorkoutLogModal } from '../components/WorkoutLogModal'
 import { TrainingInsights } from '../components/TrainingInsights'
+import { ProgressCard } from '../components/ProgressCard'
 import { SharePlanModal } from '../components/SharePlanModal'
 
-const focusTone: Record<string, string> = {
-  'Всё тело A': 'from-emerald-500 to-teal-600',
-  'Всё тело B': 'from-sky-500 to-indigo-600',
-  'Всё тело C': 'from-violet-500 to-fuchsia-600',
+// Сравниваем календарные даты без смещения часового пояса.
+function localDayNumber(date: Date) {
+  return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86400000
+}
+
+function planStartDay(plan: PlanSummary) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(plan.week_start_date)
+  return match ? Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])) / 86400000 : null
+}
+
+function preferredPlan(plans: PlanSummary[], today: number) {
+  const dated = plans.flatMap((plan) => {
+    const start = planStartDay(plan)
+    return start === null ? [] : [{ plan, start }]
+  })
+  return dated.find(({ start }) => start <= today && today < start + 7)?.plan
+    ?? dated.filter(({ start }) => start > today).sort((a, b) => a.start - b.start)[0]?.plan
+    ?? dated.sort((a, b) => b.start - a.start)[0]?.plan
+    ?? plans[0]
 }
 
 export default function ClientDashboard() {
@@ -48,6 +65,8 @@ export default function ClientDashboard() {
 
   const [plans, setPlans] = useState<PlanSummary[]>([])
   const [selected, setSelected] = useState<PlanFull | null>(null)
+  const [currentPlan, setCurrentPlan] = useState<PlanFull | null>(null)
+  const [logPlanId, setLogPlanId] = useState<number | null>(null)
   const [comments, setComments] = useState<PlanComment[]>([])
   const [commentText, setCommentText] = useState('')
   const [isLoading, setIsLoading] = useState(true)
@@ -55,6 +74,7 @@ export default function ClientDashboard() {
   const [logDay, setLogDay] = useState<(TrainingDay & { index: number }) | null>(null)
   const [commentTarget, setCommentTarget] = useState<number | null>(null)
   const [showShare, setShowShare] = useState(false)
+  const [showHistory, setShowHistory] = useState(false)
 
   const handleLogout = async () => {
     // Сервер отзывает refresh-сессию; переход — после ответа.
@@ -70,6 +90,9 @@ export default function ClientDashboard() {
           getPlanComments(planId).catch(() => []),
         ])
         setSelected(plan)
+        const start = planStartDay(plan)
+        const today = localDayNumber(new Date())
+        if (start !== null && start <= today && today < start + 7) setCurrentPlan(plan)
         setComments(planComments)
       } catch {
         toast.error('Не удалось открыть план')
@@ -79,16 +102,14 @@ export default function ClientDashboard() {
   )
 
   useEffect(() => {
-    if (!user) {
-      navigate('/', { replace: true })
-      return
-    }
+    if (!user) return
     let cancelled = false
     getMyPlans()
       .then(async (list) => {
         if (cancelled) return
         setPlans(list)
-        if (list.length > 0) await openPlan(list[0].id)
+        const initial = preferredPlan(list, localDayNumber(new Date()))
+        if (initial) await openPlan(initial.id)
       })
       .catch(() => toast.error('Не удалось загрузить планы'))
       .finally(() => {
@@ -97,7 +118,7 @@ export default function ClientDashboard() {
     return () => {
       cancelled = true
     }
-  }, [user, navigate, openPlan, toast])
+  }, [user, openPlan, toast])
 
   const volume = planVolume(selected)
   const trainingDays = useMemo(
@@ -129,6 +150,13 @@ export default function ClientDashboard() {
 
   const completedDays = selected?.plan_data.completed_days ?? {}
   const doneCount = trainingDays.filter((day) => completedDays[String(day.day_of_week - 1)]).length
+  const now = new Date()
+  const today = localDayNumber(now)
+  const start = currentPlan ? planStartDay(currentPlan) : null
+  const isCurrentWeek = start !== null && start <= today && today < start + 7
+  const weekday = (now.getDay() + 6) % 7 + 1
+  const todayDay = isCurrentWeek ? currentPlan?.plan_data.days.find((day) => day.day_of_week === weekday && day.exercises.length > 0) : undefined
+  const todayCompleted = Boolean(todayDay && currentPlan?.plan_data.completed_days?.[String(todayDay.day_of_week - 1)])
 
   return (
     <>
@@ -144,13 +172,16 @@ export default function ClientDashboard() {
         {selected ? (
           <WorkoutLogModal
             open={logDay !== null}
-            planId={selected.id}
+            planId={logPlanId ?? selected.id}
             day={logDay}
-            onClose={() => setLogDay(null)}
+            onClose={() => { setLogDay(null); setLogPlanId(null) }}
             onSaved={async () => {
               setInsightsVersion((version) => version + 1)
               toast.success('Тренировка записана — отметка «Выполнено» появится на карточке')
-              if (selected) await openPlan(selected.id)
+              if (currentPlan && logPlanId === currentPlan.id && selected?.id !== currentPlan.id) {
+                const updated = await getPlanDetails(currentPlan.id).catch(() => null)
+                if (updated) setCurrentPlan(updated)
+              } else if (selected) await openPlan(selected.id)
             }}
           />
         ) : null}
@@ -164,12 +195,38 @@ export default function ClientDashboard() {
           }
         />
 
-        <details className="mb-6 rounded-xl border border-border bg-surface p-4">
-          <summary className="cursor-pointer font-semibold">История и прогресс тренировок</summary>
-          <div className="mt-4"><TrainingInsights key={insightsVersion} /></div>
-        </details>
+        <div className="mx-auto max-w-6xl space-y-4">
+          <div className="flex flex-wrap justify-end">
+            <Button variant="outline" onClick={() => setShowHistory((value) => !value)}>
+              {showHistory ? 'Вернуться к тренировкам' : 'История и прогресс'}
+            </Button>
+          </div>
+          {!showHistory && selected ? (
+            <Card className="space-y-3 p-4 sm:p-6">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <Text as="h2" variant="heading">Сегодня</Text>
+                  <Text variant="body-sm" className="mt-1">
+                    {todayDay ? todayDay.focus : 'На сегодня нет запланированной тренировки.'}
+                  </Text>
+                </div>
+                {todayDay && currentPlan ? (
+                  <Button onClick={() => { setLogPlanId(currentPlan.id); setLogDay({ ...todayDay, index: todayDay.day_of_week - 1 }) }}>
+                    {todayCompleted ? 'Повторить тренировку' : 'Начать тренировку'}
+                  </Button>
+                ) : null}
+              </div>
+              <ProgressCard completed={doneCount} total={trainingDays.length} title="Прогресс выбранной недели" />
+            </Card>
+          ) : null}
+          {!showHistory ? <ClientTrainingProfile /> : null}
+        </div>
 
-        {isLoading ? (
+        {showHistory ? (
+          <section aria-label="История и прогресс тренировок" className="mx-auto max-w-6xl">
+            <TrainingInsights key={insightsVersion} />
+          </section>
+        ) : isLoading ? (
           <div className="py-16 text-center text-sm text-muted-foreground">Загружаем планы…</div>
         ) : plans.length === 0 ? (
           <Card className="flex flex-col items-center gap-2 px-6 py-12 text-center">
@@ -181,8 +238,27 @@ export default function ClientDashboard() {
             </Text>
           </Card>
         ) : (
-          <div className="grid gap-6 lg:grid-cols-[280px_minmax(0,1fr)]">
-            <aside className="space-y-3">
+          <div className="mx-auto grid max-w-6xl items-start gap-4 sm:gap-6 lg:grid-cols-[260px_minmax(0,1fr)]">
+            <label className="block min-w-0 lg:hidden">
+              <span className="mb-1 block text-sm font-semibold">Выбрать неделю</span>
+              <select
+                className="min-h-11 w-full rounded-lg border border-border bg-surface px-3 text-sm text-foreground"
+                value={selected?.id ?? ''}
+                onChange={(event) => void openPlan(Number(event.target.value))}
+              >
+                {!selected ? <option value="" disabled>Выберите план</option> : null}
+                {groups.map((group, index) => (
+                  <optgroup key={group.mesocycleId ?? `single-${index}`} label={group.mesocycleId ? `Блок ${index + 1}` : 'Планы'}>
+                    {group.weeks.map((plan) => (
+                      <option key={plan.id} value={plan.id}>
+                        {plan.mesocycle_week ? `Неделя ${plan.mesocycle_week} · ` : ''}{formatDate(plan.week_start_date)}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+            </label>
+            <aside className="hidden max-h-[70vh] min-w-0 space-y-3 overflow-y-auto rounded-xl border border-border/60 bg-surface p-3 lg:sticky lg:top-24 lg:block">
               <Text variant="caption" className="uppercase tracking-wide">
                 Мои планы · {plans.length}
               </Text>
@@ -221,15 +297,15 @@ export default function ClientDashboard() {
               ))}
             </aside>
 
-            <section className="space-y-4">
+            <section className="min-w-0 space-y-4">
               {!selected ? (
                 <Card className="p-8 text-center text-sm text-muted-foreground">Выберите план</Card>
               ) : (
                 <>
                   <Card className="overflow-hidden">
-                    <div className="flex flex-wrap items-center gap-3 bg-gradient-to-r from-emerald-600 to-teal-700 px-5 py-5 text-white">
-                      <div className="flex-1">
-                        <Text variant="caption" className="text-emerald-100">
+                    <div className="flex flex-wrap items-center gap-3 workout-heading px-5 py-5 text-white">
+                      <div className="min-w-0 flex-1">
+                        <Text variant="caption" className="text-white/90">
                           Программа клиента
                         </Text>
                         <Text as="p" variant="display-sm" className="text-white">
@@ -242,7 +318,7 @@ export default function ClientDashboard() {
                       <Button
                         variant="secondary"
                         size="sm"
-                        className="text-emerald-700"
+                        className="text-primary"
                         leadingIcon={<IconShare size={14} />}
                         onClick={() => setShowShare(true)}
                       >
@@ -274,11 +350,9 @@ export default function ClientDashboard() {
                     return (
                       <Card key={day.day_of_week} className="overflow-hidden">
                         <div
-                          className={`flex items-center gap-3 bg-gradient-to-r px-5 py-3 text-white ${
-                            focusTone[day.focus] ?? 'from-slate-500 to-slate-700'
-                          }`}
+                          className="workout-heading flex items-center gap-3 px-5 py-3 text-white"
                         >
-                          <span className="grid h-9 w-9 place-items-center rounded-lg bg-white/15 text-sm font-bold">
+                          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-white/15 text-sm font-bold">
                             {WEEKDAYS[day.day_of_week - 1]}
                           </span>
                           <div className="flex-1">

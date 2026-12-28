@@ -23,6 +23,25 @@ export function Tabs({ items, value, onValueChange, variant = 'solid', className
     <div
       role="tablist"
       aria-label={label}
+      aria-orientation="horizontal"
+      onKeyDown={(event) => {
+        const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+        const current = buttons.indexOf(event.target as HTMLButtonElement)
+        if (current < 0 || !buttons.length) return
+        let next: number
+        switch (event.key) {
+          case 'ArrowRight': next = (current + 1) % buttons.length; break
+          case 'ArrowLeft': next = (current - 1 + buttons.length) % buttons.length; break
+          case 'Home': next = 0; break
+          case 'End': next = buttons.length - 1; break
+          default: return
+        }
+        const item = items[next]
+        if (!item) return
+        event.preventDefault()
+        buttons[next]?.focus()
+        onValueChange(item.id)
+      }}
       className={cn(
         variant === 'solid' ? 'inline-flex rounded-xl bg-muted p-1' : 'flex gap-1 border-b border-border',
         className
@@ -36,6 +55,7 @@ export function Tabs({ items, value, onValueChange, variant = 'solid', className
             type="button"
             role="tab"
             aria-selected={active}
+            tabIndex={active || (!items.some((entry) => entry.id === value) && item === items[0]) ? 0 : -1}
             onClick={() => onValueChange(item.id)}
             className={cn(
               'inline-flex items-center gap-1.5 text-sm font-semibold transition',

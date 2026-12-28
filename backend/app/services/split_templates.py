@@ -20,7 +20,7 @@
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 # ─── Группы мышц (сырое значение БД → gross-группа) ─────────────────────────
 
@@ -278,6 +278,24 @@ LEVEL_VOLUME_TWEAKS: dict[str, dict[str, VolumeRule]] = {
 def volume_for(level: str | None, kind: str) -> VolumeRule:
     tweaks = LEVEL_VOLUME_TWEAKS.get(level or "intermediate", SESSION_VOLUME)
     return tweaks.get(kind, SESSION_VOLUME[kind])
+
+
+def volume_for_profile(
+    level: str | None, kind: str, goal: str | None = None,
+    sport_intensity: str | None = None, sport_sessions: int | None = None,
+) -> VolumeRule:
+    rule = volume_for(level, kind)
+    if goal == "strength" and kind == "main":
+        rule = replace(rule, reps="6-8", rest_sec=max(rule.rest_sec, 150))
+    elif goal == "endurance":
+        rule = replace(rule, reps="12-15" if kind == "main" else "12-20", rest_sec=90)
+    elif goal == "hypertrophy":
+        rule = replace(rule, reps="8-12" if kind == "main" else "10-15")
+    elif goal == "health":
+        rule = replace(rule, reps="8-12" if kind == "main" else "10-15", rir=max(rule.rir, 2))
+    if sport_intensity == "high" and (sport_sessions or 0) >= 2:
+        rule = replace(rule, sets=max(1, rule.sets - 1), rir=max(rule.rir, 3))
+    return rule
 
 
 # ─── Дни (переиспользуются разными схемами) ─────────────────────────────────

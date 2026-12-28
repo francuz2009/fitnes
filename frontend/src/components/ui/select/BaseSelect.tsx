@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
 import type { KeyboardEvent, ReactNode, Ref } from 'react'
 import { createPortal } from 'react-dom'
 import { cn } from '../../../lib/utils'
@@ -39,11 +39,7 @@ export function BaseSelect({
   const [position, setPosition] = useState({ top: 0, left: 0, width: 0, maxHeight: 240, upwards: false })
   const selected = options.find((option) => option.value === value)
 
-  const setButton = (element: HTMLButtonElement | null) => {
-    buttonRef.current = element
-    if (typeof triggerRef === 'function') triggerRef(element)
-    else if (triggerRef) triggerRef.current = element
-  }
+  useImperativeHandle(triggerRef, () => buttonRef.current!, [])
 
   const open = () => {
     if (disabled) return
@@ -172,7 +168,7 @@ export function BaseSelect({
   return (
     <>
       <button
-        ref={setButton}
+        ref={buttonRef}
         id={id}
         type="button"
         role="combobox"

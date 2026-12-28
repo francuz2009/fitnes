@@ -21,10 +21,9 @@ from app.services.plan_quality import build_quality_report
 from app.services.plan_version_service import snapshot as snapshot_version
 from app.services.retrieval import get_best_exercises_for_client
 from app.services.rule_engine import has_limitation_conflict, run_rule_engine
-from app.services.split_templates import resolve_scheme, volume_for
+from app.services.split_templates import resolve_scheme, volume_for_profile
 from app.services.slot_planner import (
     RULES_ENGINE_VERSION,
-    is_level_allowed,
     plan_week,
 )
 from app.services.name_normalizer import short_display_name
@@ -292,53 +291,6 @@ def _retrieve_for_split(client: User, db: Session, days: list, limit: int):
     return allowed, [ex["id"] for ex in allowed]
 
 
-def _retrieve_program_pool(client: User, db: Session, weekly_sessions: int = 3) -> list[dict]:
-    """
-    Пул для целевой программы недели.
-
-    Фильтр по группам дня (retrieval scoring) отбрасывает нужные движения,
-    если разметка их главной группы ошибочна (например, «Приседания со штангой»
-    попали в glutes). Здесь берём все пригодные к плану упражнения и отбираем
-    по СМЫСЛУ — `similarity.slot_match_score` по слотам `slot_catalog`.
-    """
-    from app.services.similarity import slot_match_score
-    from app.services.slot_catalog import program_for
-    from app.services.retrieval import _group_of
-
-    program = program_for(weekly_sessions)
-    if program is None:
-        return []
-    exercises = db.query(Exercise).filter(Exercise.plan_eligible.isnot(False)).all()
-
-    matched: dict[int, dict] = {}
-    for exercise in exercises:
-        if has_limitation_conflict(
-            {"contraindications": exercise.contraindications}, client.extracted_limitations or [],
-        ):
-            continue
-        source = (exercise.variant_context or {}).get("source")
-        payload = {
-            "id": exercise.id,
-            "name": exercise.name,
-            "original_name_en": (exercise.variant_context or {}).get("original_name_en"),
-            "movement_pattern": exercise.movement_pattern,
-            "equipment": exercise.equipment or [],
-            "muscle_groups": _group_of(exercise),
-            "difficulty_level": exercise.difficulty_level,
-            "contraindications": exercise.contraindications or [],
-            "source": source,
-            # С каких слотов программы упражнение подходит (для раскладки).
-            "slot_keys": [],
-            "slot_scores": {},
-        }
-        for slot in program.slots:
-            score = slot_match_score(payload, slot)
-            if score > 0:
-                payload["slot_keys"].append(slot.key)
-                payload["slot_scores"][slot.key] = score
-        if payload["slot_keys"]:
-            matched[exercise.id] = payload
-    return list(matched.values())
 
 
 def _blank_week(weekday_slots: int) -> list:
@@ -362,93 +314,6 @@ MESOCYCLE_PHASES = (
 )
 
 
-def _build_program_week(
-    client: User,
-    db: Session,
-    pool: list[dict],
-    week_index: int = 0,
-    weekly_sessions: int = 3,
-) -> tuple[WeeklyPlanDraft, list[int], list[str], str] | None:
-    """
-    Недельный план по целевой программе (слоты `slot_catalog`).
-
-    Каждый слот получает конкретное упражнение из каталога по смыслу
-    (группа + паттерн + ключевые слова + инвентарь); параметры — из слота
-    (сеты × повторения, RIR, темп, отдых). Возвращает None, если программа
-    для этого числа тренировок не задана.
-    """
-    from app.schemas.plans import PlannedExercise, TrainingDay
-    from app.services.similarity import is_canonical_name
-    from app.services.slot_catalog import program_for
-
-    program = program_for(weekly_sessions)
-    if program is None:
-        return None
-
-    phase, rir, phase_note = MESOCYCLE_PHASES[min(week_index, len(MESOCYCLE_PHASES) - 1)]
-    level = _client_level(client)
-    rank = {"beginner": 0, "intermediate": 1, "advanced": 2}
-    client_rank = rank.get(str(level or "intermediate"), 1)
-
-    used: set[int] = set()
-    days: list[TrainingDay] = []
-    warnings: list[str] = []
-    used_ids: list[int] = []
-
-    for weekday in program.days:
-        items: list[PlannedExercise] = []
-        for slot in program.slots_for(weekday):
-            candidates = [
-                ex for ex in pool
-                if ex["id"] not in used
-                and slot.key in ex.get("slot_keys", [])
-                and is_level_allowed(ex, level)
-            ]
-            if not candidates:
-                warnings.append(
-                    f"День {weekday}: для упражнения «{slot.label}» не нашлось "
-                    f"подходящего в каталоге — добавьте его вручную."
-                )
-                continue
-            candidates.sort(key=lambda ex: (
-                0 if is_canonical_name(ex, slot) else 1,
-                -int(ex.get("slot_scores", {}).get(slot.key, 0)),
-                abs(rank.get(str(ex.get("difficulty_level") or "intermediate"), 1) - client_rank),
-                len(ex["name"]),
-                ex["name"],
-            ))
-            chosen = candidates[0]
-            used.add(chosen["id"])
-            used_ids.append(chosen["id"])
-            items.append(PlannedExercise(
-                exercise_variant_id=chosen["id"],
-                exercise_name=chosen["name"],
-                sets=slot.sets,
-                reps=slot.reps,
-                rest_sec=slot.rest_sec,
-                # RIR из фазы мезоцикла; темп — из слота программы.
-                intensity_note=f"RIR {rir} · темп {slot.tempo} · отдых {slot.rest_sec} с",
-                rationale=_rationale_for(chosen, slot.group, slot),
-                weight_kg=chosen.get("last_weight_kg"),
-            ))
-        days.append(TrainingDay(day_of_week=weekday, focus=_weekday_focus(weekday), exercises=items))
-
-    training_weekdays = set(weekday for weekday in program.days)
-    for rest_weekday in sorted(set(range(1, 8)) - training_weekdays):
-        days.append(TrainingDay(day_of_week=rest_weekday, focus="Отдых", exercises=[]))
-    days.sort(key=lambda d: d.day_of_week)
-
-    draft = WeeklyPlanDraft(
-        week_number=week_index + 1,
-        days=days,
-        agent_notes=(
-            f"{program.label}, неделя {week_index + 1} из 4. {phase_note} "
-            f"Параметры: RIR {rir}, темп 3-0-1-0 (3 с опускание, 0 с пауза в "
-            f"растяжении, 1 с подъём, 0 с пауза в сокращении)."
-        ),
-        warnings=warnings,
-    )
-    return draft, used_ids, warnings, phase
 
 
 def _weekday_focus(weekday: int) -> str:
@@ -496,13 +361,20 @@ def _build_weekly_plan(
             groups = ", ".join(GROUP_LABELS_RU.get(group, group) for group in sorted(missing))
             raise ValueError(f"Недостаточно упражнений для дня «{entry['focus']}»: {groups}")
     warnings: list[str] = list(plan_warnings or [])
+    age = getattr(client, "age", None)
+    if age is not None and (age < 18 or age >= 65):
+        warnings.append("Тренеру стоит отдельно проверить нагрузку с учётом возраста и опыта клиента.")
     days: list[TrainingDay] = []
     used_ids: list[int] = []
     for entry in planned:
         items = []
         for item in entry["items"]:
             exercise = item["exercise"]
-            rule = volume_for(_client_level(client), item["kind"])
+            rule = volume_for_profile(
+                _client_level(client), item["kind"], getattr(client, "training_goal", None),
+                getattr(client, "additional_sport_intensity", None),
+                getattr(client, "additional_sport_sessions", None),
+            )
             rationale = _rationale_for(exercise, item["group"], item["slot"])
             items.append(PlannedExercise(
                 exercise_variant_id=exercise["id"],

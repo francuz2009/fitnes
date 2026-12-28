@@ -22,6 +22,8 @@ export interface Client {
   email: string
   fitness_level: FitnessLevel | null
   age?: number | null
+  sex?: 'female' | 'male' | null
+  training_goal?: 'strength' | 'hypertrophy' | 'endurance' | 'health' | null
   weekly_sessions?: number | null
   free_text_notes?: string | null
   extracted_limitations?: string[]

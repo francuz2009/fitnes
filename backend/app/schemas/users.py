@@ -22,6 +22,8 @@ class NotesInsight(BaseModel):
 class UserProfileUpdate(BaseModel):
     """Данные для обновления профиля клиента (ТЗ 3.1)"""
     age: int | None = Field(default=None, ge=10, le=100)
+    sex: Literal["female", "male"] | None = None
+    training_goal: Literal["strength", "hypertrophy", "endurance", "health"] | None = None
     fitness_level: Literal["beginner", "intermediate", "advanced"] | None = None
     weekly_sessions: int | None = Field(default=None, ge=1, le=7)
     free_text_notes: str | None = None
@@ -54,6 +56,14 @@ class ClientResponse(BaseModel):
     full_name: str
     email: str
     fitness_level: str | None = None
+    age: int | None = None
+    sex: Literal["female", "male"] | None = None
+    training_goal: Literal["strength", "hypertrophy", "endurance", "health"] | None = None
+    weekly_sessions: int | None = None
+    additional_sport: str | None = None
+    additional_sport_intensity: str | None = None
+    additional_sport_sessions: int | None = None
+    extracted_limitations: list[str] | None = None
     model_config = {"from_attributes": True}
 
 
